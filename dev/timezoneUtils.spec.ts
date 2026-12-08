@@ -227,3 +227,29 @@ describe('dateFieldToDayKey', () => {
     expect(dateFieldToDayKey('not a date')).toBe('')
   })
 })
+
+describe('explicit local-time policies', () => {
+  it.each([
+    ['Europe/Warsaw', '2026-03-29', '02:30'],
+    ['Europe/Warsaw', '2026-10-25', '02:30'],
+    ['Australia/Lord_Howe', '2026-10-04', '02:15'],
+    ['Australia/Lord_Howe', '2026-04-05', '01:45'],
+  ])('rejects gaps and folds when editing blocks in %s on %s', (zone, day, time) => {
+    expect(() => combineDayKeyAndTime(day, time, zone, 'reject')).toThrow()
+  })
+
+  it('uses the full half-hour fold and shifts a half-hour gap forward', () => {
+    expect(combineDayKeyAndTime('2026-04-05', '01:45', 'Australia/Lord_Howe', 'compatible').toISOString()).toBe('2026-04-04T14:45:00.000Z')
+    expect(combineDayKeyAndTime('2026-04-05', '01:45', 'Australia/Lord_Howe', 'later').toISOString()).toBe('2026-04-04T15:15:00.000Z')
+    expect(combineDayKeyAndTime('2026-10-04', '02:15', 'Australia/Lord_Howe', 'compatible').toISOString()).toBe('2026-10-03T15:45:00.000Z')
+  })
+
+  it('does not normalize an impossible calendar day or 24:00', () => {
+    expect(() => combineDayKeyAndTime('2026-02-29', '12:00', 'UTC', 'reject')).toThrow()
+    expect(() => combineDayKeyAndTime('2026-03-29', '24:00', 'UTC', 'reject')).toThrow()
+  })
+
+  it('retains the calendar grid default at a midnight gap', () => {
+    expect(combineDayKeyAndTime('2026-09-06', '00:00', 'America/Santiago').toISOString()).toBe('2026-09-06T03:00:00.000Z')
+  })
+})

@@ -1,12 +1,12 @@
 'use client'
 
+import * as DateTime from 'effect/DateTime'
 import React, { useEffect, useId, useRef, useState } from 'react'
-import { Temporal } from 'temporal-polyfill'
 
 import type { ResourceOption } from '../shared/types.js'
 
 import { instantAtHour } from '../../utilities/calendarGrid.js'
-import { addDaysToDayKey } from '../../utilities/timezoneUtils.js'
+import { addDaysToDayKey, combineDayKeyAndTime } from '../../utilities/timezoneUtils.js'
 
 type Mode = 'block' | 'choose' | 'list'
 type Block = {
@@ -57,21 +57,25 @@ const text = {
 }
 
 function localTime(value: string, timeZone: string) {
-  return Temporal.Instant.from(value)
-    .toZonedDateTimeISO(timeZone)
-    .toPlainDateTime()
-    .toString({ smallestUnit: 'minute' })
+  const zoned = DateTime.setZoneNamedUnsafe(DateTime.makeUnsafe(value), timeZone)
+  const { hour, minute } = DateTime.toParts(zoned)
+  return `${DateTime.formatIsoDate(zoned)}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
 }
 
 function instant(value: string, timeZone: string) {
-  return Temporal.PlainDateTime.from(value)
-    .toZonedDateTime(timeZone, { disambiguation: 'reject' })
-    .toInstant()
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {
+    throw new Error('Invalid local time')
+  }
+  return DateTime.makeUnsafe(combineDayKeyAndTime(value.slice(0, 10), value.slice(11), timeZone, 'reject'))
+}
+
+function instantString(value: DateTime.Utc) {
+  return DateTime.formatIso(value).replace(/\.000Z$/, 'Z')
 }
 
 function getEnd(start: string, minutes: number, timeZone: string) {
   try {
-    return localTime(instant(start, timeZone).add({ minutes }).toString(), timeZone)
+    return localTime(instantString(DateTime.add(instant(start, timeZone), { minutes })), timeZone)
   } catch {
     return ''
   }
@@ -172,8 +176,8 @@ export function TimeBlocksDialog({
     let startTime: string
     let endTime: string
     try {
-      startTime = instant(start, timeZone).toString()
-      endTime = instant(end, timeZone).toString()
+      startTime = instantString(instant(start, timeZone))
+      endTime = instantString(instant(end, timeZone))
       if (Date.parse(endTime) <= Date.parse(startTime)) {
         throw new Error('Invalid period')
       }

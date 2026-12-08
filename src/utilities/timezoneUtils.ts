@@ -1,4 +1,4 @@
-import { Temporal } from 'temporal-polyfill'
+import * as DateTime from 'effect/DateTime'
 
 import type { DayOfWeek } from '../types.js'
 
@@ -25,52 +25,18 @@ const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/
  */
 export function dateFieldToDayKey(value: Date | string): string {
   if (typeof value === 'string' && DAY_KEY_RE.test(value)) {return value}
-  const d = value instanceof Date ? value : new Date(value)
-  if (Number.isNaN(d.getTime())) {return ''}
-  return d.toISOString().slice(0, 10)
-}
-
-const dayKeyFormatters = new Map<string, Intl.DateTimeFormat>()
-const wallClockFormatters = new Map<string, Intl.DateTimeFormat>()
-
-function getDayKeyFormatter(timeZone: string): Intl.DateTimeFormat {
-  let formatter = dayKeyFormatters.get(timeZone)
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat('en-CA', {
-      day: '2-digit',
-      month: '2-digit',
-      timeZone,
-      year: 'numeric',
-    })
-    dayKeyFormatters.set(timeZone, formatter)
+  try {
+    return DateTime.formatIsoDateUtc(DateTime.makeUnsafe(value))
+  } catch {
+    return ''
   }
-  return formatter
-}
-
-function getWallClockFormatter(timeZone: string): Intl.DateTimeFormat {
-  let formatter = wallClockFormatters.get(timeZone)
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat('en-CA', {
-      day: '2-digit',
-      hour: '2-digit',
-      hourCycle: 'h23',
-      minute: '2-digit',
-      month: '2-digit',
-      second: '2-digit',
-      timeZone,
-      year: 'numeric',
-    })
-    wallClockFormatters.set(timeZone, formatter)
-  }
-  return formatter
 }
 
 /**
  * Wall-clock hour (0-23) of an instant as seen in the given timezone.
  */
 export function getHourInTimezone(date: Date, timeZone: string): number {
-  const parts = getWallClockFormatter(timeZone).formatToParts(date)
-  return Number(parts.find((p) => p.type === 'hour')?.value ?? '0')
+  return DateTime.getPart(DateTime.setZoneNamedUnsafe(DateTime.makeUnsafe(date), timeZone), 'hour')
 }
 
 /**
@@ -82,7 +48,7 @@ export function isValidDayKey(dayKey: string): boolean {
     return false
   }
   try {
-    return new Date(`${dayKey}T00:00:00Z`).toISOString().slice(0, 10) === dayKey
+    return DateTime.formatIsoDateUtc(DateTime.makeUnsafe(dayKey)) === dayKey
   } catch {
     return false
   }
@@ -97,7 +63,7 @@ export function isValidTimezone(timeZone: null | string | undefined): timeZone i
     return false
   }
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone })
+    DateTime.zoneMakeNamedUnsafe(timeZone)
     return true
   } catch {
     return false
@@ -120,7 +86,7 @@ export function validateTimezone(timeZone: string): void {
  * en-CA locale formats dates as YYYY-MM-DD natively.
  */
 export function getDayKeyInTimezone(date: Date, timeZone: string): string {
-  return getDayKeyFormatter(timeZone).format(date)
+  return DateTime.formatIsoDate(DateTime.setZoneNamedUnsafe(DateTime.makeUnsafe(date), timeZone))
 }
 
 /**
@@ -130,26 +96,7 @@ export function getDayOfWeekFromDayKey(dayKey: string): DayOfWeek {
   if (!DAY_KEY_RE.test(dayKey)) {
     throw new Error(`Invalid day key "${dayKey}" — expected YYYY-MM-DD`)
   }
-  return DAY_BY_UTC_INDEX[new Date(`${dayKey}T00:00:00Z`).getUTCDay()]
-}
-
-/**
- * Wall-clock parts of a UTC instant in the given timezone, reconstructed as a
- * UTC timestamp — the difference to the instant is the zone's offset.
- */
-function offsetMs(timeZone: string, utcDate: Date): number {
-  const parts = getWallClockFormatter(timeZone).formatToParts(utcDate)
-  const get = (type: string): number =>
-    Number(parts.find((p) => p.type === type)?.value ?? '0')
-  const asUTC = Date.UTC(
-    get('year'),
-    get('month') - 1,
-    get('day'),
-    get('hour'),
-    get('minute'),
-    get('second'),
-  )
-  return asUTC - utcDate.getTime()
+  return DAY_BY_UTC_INDEX[DateTime.getPartUtc(DateTime.makeUnsafe(dayKey), 'weekDay')]
 }
 
 /**
@@ -163,7 +110,7 @@ export function combineDayKeyAndTime(
   dayKey: string,
   time: string,
   timeZone: string,
-  disambiguation?: Temporal.DisambiguationOptions['disambiguation'],
+  disambiguation?: DateTime.Disambiguation,
 ): Date {
   if (!DAY_KEY_RE.test(dayKey)) {
     throw new Error(`Invalid day key "${dayKey}" — expected YYYY-MM-DD`)
@@ -171,17 +118,26 @@ export function combineDayKeyAndTime(
   if (!TIME_RE.test(time)) {
     throw new Error(`Invalid time "${time}" — expected HH:mm`)
   }
-  if (disambiguation) {
-    const instant = Temporal.PlainDateTime.from(`${dayKey}T${time}`).toZonedDateTime(timeZone, {
-      disambiguation,
-    })
-    return new Date(instant.epochMilliseconds)
+  if (!isValidDayKey(dayKey)) {
+    throw new Error(`Invalid calendar date "${dayKey}"`)
   }
-  const [y, mo, d] = dayKey.split('-').map(Number)
-  const [h, mi] = time.split(':').map(Number)
-  const guess = Date.UTC(y, mo - 1, d, h, mi)
-  const candidate = guess - offsetMs(timeZone, new Date(guess))
-  return new Date(guess - offsetMs(timeZone, new Date(candidate)))
+  const local = DateTime.makeUnsafe(`${dayKey}T${time}:00Z`)
+  const zone = DateTime.zoneMakeNamedUnsafe(timeZone)
+  if (!disambiguation) {
+    // Preserve Reserve's existing two-pass choice for callers without a policy
+    // (notably midnight gaps and calendar grid folds). Opening/closing and block
+    // editing pass their own explicit policy instead.
+    const guess = DateTime.toEpochMillis(local)
+    const offset = (epoch: number) => DateTime.zonedOffset(DateTime.setZone(DateTime.makeUnsafe(epoch), zone))
+    const legacy = guess - offset(guess - offset(guess))
+    const earlier = DateTime.makeZonedUnsafe(local, { adjustForTimeZone: true, disambiguation: 'earlier', timeZone: zone })
+    disambiguation = DateTime.toEpochMillis(earlier) === legacy ? 'earlier' : 'later'
+  }
+  return DateTime.toDateUtc(DateTime.makeZonedUnsafe(local, {
+    adjustForTimeZone: true,
+    disambiguation,
+    timeZone: zone,
+  }))
 }
 
 /**
@@ -200,7 +156,5 @@ export function addDaysToDayKey(dayKey: string, days: number): string {
   if (!DAY_KEY_RE.test(dayKey)) {
     throw new Error(`Invalid day key "${dayKey}" — expected YYYY-MM-DD`)
   }
-  const base = new Date(`${dayKey}T00:00:00Z`)
-  const shifted = new Date(base.getTime() + days * 86_400_000)
-  return shifted.toISOString().slice(0, 10)
+  return DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe(dayKey), { days }))
 }
