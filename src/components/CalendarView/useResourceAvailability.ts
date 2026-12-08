@@ -12,6 +12,7 @@ export function useResourceAvailability(
   resourceId: string | undefined,
   rangeStart: Date,
   rangeEnd: Date,
+  refresh = 0,
 ): { data: null | ResourceAvailability; loading: boolean } {
   const [data, setData] = useState<null | ResourceAvailability>(null)
   const [loading, setLoading] = useState(false)
@@ -47,7 +48,7 @@ export function useResourceAvailability(
     return () => {
       stale = true
     }
-  }, [apiBase, resourceId, startIso, endIso])
+  }, [apiBase, resourceId, startIso, endIso, refresh])
 
   return { data, loading }
 }

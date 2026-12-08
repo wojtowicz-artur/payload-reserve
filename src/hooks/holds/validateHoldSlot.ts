@@ -73,6 +73,7 @@ export const validateHoldSlot =
       bufferAfter,
       bufferBefore,
       endTime: new Date(data.endTime as string),
+      excludeStartedStatus: config.statusMachine.excludeStartedStatus,
       getExternalBusy: config.getExternalBusy,
       guestCount: (data.guestCount as number) ?? 1,
       holdsSlug: config.slugs.holds,

@@ -110,6 +110,7 @@ export const validateConflicts =
         endTime: new Date(item.endTime),
         excludeHoldToken:
           typeof context?.holdToken === 'string' ? context.holdToken : undefined,
+        excludeStartedStatus: config.statusMachine.excludeStartedStatus,
         // Also on Payload 4's `validate` of an existing doc, which must not
         // conflict with itself. Undefined on create.
         excludeReservationId: originalDoc?.id,

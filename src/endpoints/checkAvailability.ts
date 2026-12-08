@@ -133,6 +133,7 @@ export function createCheckAvailabilityEndpoint(
         date: dayKey,
         debug: dbg,
         enforceActive: config.enforceActive,
+        excludeStartedStatus: config.statusMachine.excludeStartedStatus,
         getExternalBusy: config.getExternalBusy,
         guestCount,
         // Held slots are busy. Omitting this advertises a slot the write path

@@ -53,18 +53,30 @@ export function computeEndTime(params: {
   return { durationMinutes: serviceDuration, endTime }
 }
 
+export function activeBookingStatusWhere(blockingStatuses: string[], excludeStartedStatus?: string): Where {
+  const statuses = { status: { in: blockingStatuses } }
+  if (!excludeStartedStatus) {return statuses}
+  return {
+    and: [statuses, { or: [
+      { status: { not_equals: excludeStartedStatus } },
+      { startTime: { greater_than: new Date().toISOString() } },
+    ] }],
+  }
+}
+
 export function buildOverlapQuery(params: {
   blockingStatuses: string[]
   effectiveEnd: Date
   effectiveStart: Date
   excludeReservationId?: number | string
+  excludeStartedStatus?: string
   resourceId: number | string
 }): Where {
-  const { blockingStatuses, effectiveEnd, effectiveStart, excludeReservationId, resourceId } =
+  const { blockingStatuses, effectiveEnd, effectiveStart, excludeReservationId, excludeStartedStatus, resourceId } =
     params
 
   const conditions: Where[] = [
-    { status: { in: blockingStatuses } },
+    activeBookingStatusWhere(blockingStatuses, excludeStartedStatus),
     { startTime: { less_than: effectiveEnd.toISOString() } },
     { endTime: { greater_than: effectiveStart.toISOString() } },
     {
@@ -94,15 +106,16 @@ export function buildCoarseOverlapQuery(params: {
   candidateEnd: Date
   candidateStart: Date
   excludeReservationId?: number | string
+  excludeStartedStatus?: string
   resourceId: number | string
 }): Where {
-  const { blockingStatuses, candidateEnd, candidateStart, excludeReservationId, resourceId } =
+  const { blockingStatuses, candidateEnd, candidateStart, excludeReservationId, excludeStartedStatus, resourceId } =
     params
   const windowStart = new Date(candidateStart.getTime() - COARSE_MARGIN_MS)
   const windowEnd = new Date(candidateEnd.getTime() + COARSE_MARGIN_MS)
 
   const conditions: Where[] = [
-    { status: { in: blockingStatuses } },
+    activeBookingStatusWhere(blockingStatuses, excludeStartedStatus),
     { startTime: { less_than: windowEnd.toISOString() } },
     { endTime: { greater_than: windowStart.toISOString() } },
     {
@@ -216,6 +229,7 @@ export async function checkAvailability(params: {
   /** Token of the hold being converted into this booking — never self-blocks. */
   excludeHoldToken?: string
   excludeReservationId?: number | string
+  excludeStartedStatus?: string
   /** External busy resolver (calendar sync etc.) — intervals block the whole resource. */
   getExternalBusy?: GetExternalBusy
   guestCount: number
@@ -338,6 +352,7 @@ export async function loadOccupancy(params: {
   debug?: ReserveDebug
   excludeHoldToken?: string
   excludeReservationId?: number | string
+  excludeStartedStatus?: string
   getExternalBusy?: GetExternalBusy
   holdsSlug?: string
   payload: Payload
@@ -356,6 +371,7 @@ export async function loadOccupancy(params: {
     blockingStatuses,
     excludeHoldToken,
     excludeReservationId,
+    excludeStartedStatus,
     getExternalBusy,
     holdsSlug,
     payload,
@@ -388,6 +404,7 @@ export async function loadOccupancy(params: {
     candidateEnd: windowEnd,
     candidateStart: windowStart,
     excludeReservationId,
+    excludeStartedStatus,
     resourceId,
   })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -520,6 +537,7 @@ export async function loadOccupancy(params: {
         }))
         .filter((o) => !isNaN(o.blockedStart.getTime()) && !isNaN(o.blockedEnd.getTime()))
     } catch (err) {
+      if (getExternalBusy.failClosed) {throw err}
       trace.dbg('error', { err, resourceId, where: 'getExternalBusy' })
       // Still fail-open by design, but never silently: a broken calendar sync
       // has to be visible before it causes a double booking.
@@ -632,6 +650,7 @@ type GetAvailableSlotsParams = {
    * duration can ever be offered. Same contract as `checkAvailability`.
    */
   excludeReservationId?: number | string
+  excludeStartedStatus?: string
   /** External busy resolver (calendar sync etc.) — intervals block the whole resource. */
   getExternalBusy?: GetExternalBusy
   guestCount?: number
@@ -748,6 +767,7 @@ async function calculateAvailableSlots(
     debug,
     enforceActive,
     excludeReservationId,
+    excludeStartedStatus,
     getExternalBusy,
     guestCount,
     holdsSlug,
@@ -970,6 +990,7 @@ async function calculateAvailableSlots(
           blockingStatuses,
           debug: trace,
           excludeReservationId,
+          excludeStartedStatus,
           getExternalBusy,
           holdsSlug,
           payload,
@@ -1014,6 +1035,7 @@ async function calculateAvailableSlots(
         debug: trace,
         endTime: end,
         excludeReservationId,
+        excludeStartedStatus,
         getExternalBusy,
         guestCount: guestCount ?? 1,
         holdsSlug,

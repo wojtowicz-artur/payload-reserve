@@ -267,6 +267,7 @@ export function resolveConfig(
           cancelStatus: userStatusMachine.cancelStatus ?? DEFAULT_STATUS_MACHINE.cancelStatus,
           confirmStatus: userStatusMachine.confirmStatus ?? DEFAULT_STATUS_MACHINE.confirmStatus,
           defaultStatus: userStatusMachine.defaultStatus ?? DEFAULT_STATUS_MACHINE.defaultStatus,
+          excludeStartedStatus: userStatusMachine.excludeStartedStatus,
           statuses: userStatusMachine.statuses ?? DEFAULT_STATUS_MACHINE.statuses,
           terminalStatuses:
             userStatusMachine.terminalStatuses ?? DEFAULT_STATUS_MACHINE.terminalStatuses,

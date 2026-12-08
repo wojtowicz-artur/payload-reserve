@@ -53,6 +53,7 @@ import { ReservationDetailProvider } from '../ReservationDetail/context.js'
 import { ReservationDetail } from '../ReservationDetail/index.js'
 import './CalendarView.css'
 import { LaneTimelineView } from './LaneTimelineView.js'
+import { TimeBlocksDialog } from './TimeBlocksDialog.js'
 import { useResourceAvailability } from './useResourceAvailability.js'
 
 const eventPillStyles = classMap('reserve-event-pill')
@@ -182,6 +183,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
     | ReservationCalendarConfig
     | undefined
   const hiddenViews = calendarConfig?.hiddenViews
+  const futurePendingOnly = calendarConfig?.futurePendingOnly
+  const timeBlocksCollection = calendarConfig?.timeBlocksCollection
   const visibleViews = visibleCalendarViews([...CALENDAR_VIEW_MODES], hiddenViews)
   const weekStartsOn = calendarConfig?.weekStartsOn ?? 0
   const { isMobile, viewportKnown } = useIsMobile()
@@ -256,6 +259,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
   const pendingSeq = useRef(0)
   const [drawerDocId, setDrawerDocId] = useState<null | string>(null)
   const [initialData, setInitialData] = useState<Record<string, unknown> | undefined>(undefined)
+  const [slotAction, setSlotAction] = useState<{ mode: 'choose' | 'list'; resource: string; startAt: string } | null>(null)
+  const [blockRevision, setBlockRevision] = useState(0)
   const [detailId, setDetailId] = useState<null | string>(null)
 
   // Resource filter state
@@ -415,6 +420,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
     selectedResourceId || undefined,
     rangeStart,
     rangeEnd,
+    blockRevision,
   )
 
   const fetchReservations = useCallback(async () => {
@@ -459,6 +465,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
         depth: '0',
         limit: '1',
         'where[status][equals]': defaultStatus,
+        ...(futurePendingOnly ? { 'where[startTime][greater_than]': new Date().toISOString() } : {}),
         ...reservationTenantParams,
       })
       const response = await fetch(`${apiUrl}?${params}`)
@@ -467,7 +474,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
     } catch {
       // silently ignore
     }
-  }, [apiUrl, defaultStatus, reservationTenantParams])
+  }, [apiUrl, defaultStatus, futurePendingOnly, reservationTenantParams])
 
   useEffect(() => {
     void fetchPendingCount()
@@ -482,6 +489,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
         limit: String(MAX_LIST_LIMIT),
         sort: 'startTime',
         'where[status][equals]': defaultStatus,
+        ...(futurePendingOnly ? { 'where[startTime][greater_than]': new Date().toISOString() } : {}),
         ...reservationTenantParams,
       })
       const response = await fetch(`${apiUrl}?${params}`)
@@ -492,7 +500,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
       if (seq !== pendingSeq.current) {return}
       setPendingReservations([])
     }
-  }, [apiUrl, defaultStatus, reservationTenantParams])
+  }, [apiUrl, defaultStatus, futurePendingOnly, reservationTenantParams])
 
   useEffect(() => {
     if (viewMode === 'pending') {
@@ -740,35 +748,33 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
     [requestDrawer],
   )
 
+  const currentDay = getDayKeyInTimezone(currentDate, reservationTimezone)
   const handleCreateNew = useCallback(() => {
-    requestDrawer(null)
-  }, [requestDrawer])
+    requestDrawer(null, {
+      startTime: instantAtHour(currentDay, 9, reservationTimezone).toISOString(),
+      ...(selectedResourceId ? { resource: selectedResourceId } : {}),
+    })
+  }, [currentDay, requestDrawer, reservationTimezone, selectedResourceId])
 
-  const handleDateClick = useCallback(
-    (date: Date) => {
-      requestDrawer(null, { startTime: date.toISOString() })
-    },
-    [requestDrawer],
-  )
+  const handleSlotAction = useCallback((startAt: string, resource: string) => {
+    if (timeBlocksCollection) {
+      setSlotAction({ mode: 'choose', resource, startAt })
+      return
+    }
+    requestDrawer(null, { startTime: startAt, ...(resource ? { resource } : {}) })
+  }, [requestDrawer, timeBlocksCollection])
 
-  // Click-to-book: open new-reservation drawer pre-filled with startTime + optional resource
-  const handleSlotClick = useCallback(
-    (startIso: string) => {
-      requestDrawer(null, {
-        ...(selectedResourceId ? { resource: selectedResourceId } : {}),
-        startTime: startIso,
-      })
-    },
-    [requestDrawer, selectedResourceId],
-  )
+  const handleDateClick = useCallback((date: Date) => {
+    handleSlotAction(date.toISOString(), selectedResourceId)
+  }, [handleSlotAction, selectedResourceId])
 
-  // Lane-specific book: pre-fills both the specific resource and startTime
-  const handleLaneBook = useCallback(
-    (resourceId: string, startIso: string) => {
-      requestDrawer(null, { resource: resourceId, startTime: startIso })
-    },
-    [requestDrawer],
-  )
+  const handleSlotClick = useCallback((startIso: string) => {
+    handleSlotAction(startIso, selectedResourceId)
+  }, [handleSlotAction, selectedResourceId])
+
+  const handleLaneBook = useCallback((resourceId: string, startIso: string) => {
+    handleSlotAction(startIso, resourceId)
+  }, [handleSlotAction])
 
   const navigate = useCallback(
     (direction: -1 | 1) => {
@@ -1384,6 +1390,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
 
               return (
                 <div
+                  aria-label={clickDate.toLocaleString(locale, { timeZone: reservationTimezone })}
                   className={`${styles.weekCell} ${slotClass}`}
                   key={`cell-${hour}-${di}`}
                   onClick={handleClick}
@@ -1517,6 +1524,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
                 {hour.toString().padStart(2, '0')}:00
               </div>
               <div
+                aria-label={clickDate.toLocaleString(locale, { timeZone: reservationTimezone })}
                 className={`${styles.dayViewCell} ${slotClass}`}
                 onClick={handleClick}
                 onKeyDown={handleKeyDown}
@@ -1794,13 +1802,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
       <div className={styles.header}>
         {viewMode !== 'pending' && (
           <div className={styles.navButtons}>
-            <button className={styles.navButton} onClick={() => navigate(-1)} type="button">
+            <button aria-label={locale.startsWith('pl') ? 'Poprzedni okres' : 'Previous period'} className={styles.navButton} onClick={() => navigate(-1)} type="button">
               &larr;
             </button>
             <button className={styles.navButton} onClick={goToToday} type="button">
               {t('reservation:calendarToday')}
             </button>
-            <button className={styles.navButton} onClick={() => navigate(1)} type="button">
+            <button aria-label={locale.startsWith('pl') ? 'Następny okres' : 'Next period'} className={styles.navButton} onClick={() => navigate(1)} type="button">
               &rarr;
             </button>
             <span className={styles.currentDate}>{dateLabel}</span>
@@ -1811,6 +1819,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
           {!isMobile && (
             <button className={styles.createButton} onClick={handleCreateNew} type="button">
               {t('reservation:calendarCreateNew')}
+            </button>
+          )}
+          {timeBlocksCollection && viewMode !== 'pending' && (
+            <button className={styles.navButton} onClick={() => setSlotAction({
+              mode: 'list',
+              resource: selectedResourceId, startAt: instantAtHour(currentDay, 9, reservationTimezone).toISOString(),
+            })} type="button">
+              {locale.startsWith('pl') ? 'Blokady czasu' : 'Time blocks'}
             </button>
           )}
           {([
@@ -1890,6 +1906,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
                   apiBase={apiBase}
                   day={currentDate}
                   endHour={endHour}
+                  key={blockRevision}
                   onBook={handleLaneBook}
                   resources={
                     selectedResourceId
@@ -1940,6 +1957,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
         >
           +
         </button>
+      )}
+      {slotAction && timeBlocksCollection && (
+        <TimeBlocksDialog
+          apiUrl={`${apiBase}/${timeBlocksCollection}`}
+          initial={slotAction}
+          locale={locale}
+          onClose={() => setSlotAction(null)}
+          onNewVisit={() => {
+            setSlotAction(null)
+            requestDrawer(null, {
+              startTime: slotAction.startAt,
+              ...(slotAction.resource ? { resource: slotAction.resource } : {}),
+            })
+          }}
+          onSaved={() => setBlockRevision((revision) => revision + 1)}
+          resources={resources}
+          timeZone={reservationTimezone}
+        />
       )}
       <DocumentDrawer initialData={initialData} onSave={handleDrawerSave} />
     </div>

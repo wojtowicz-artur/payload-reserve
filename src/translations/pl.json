@@ -110,7 +110,7 @@
   "pendingConfirmSelected": "Potwierdź zaznaczone ({{count}})",
   "pendingConfirming": "Potwierdzanie...",
   "pendingConfirm": "Potwierdź",
-  "pendingCancel": "Anuluj",
+  "pendingCancel": "Odrzuć",
   "pendingConfirmSuccess": "Rezerwacja potwierdzona",
   "pendingConfirmError": "Nie udało się potwierdzić rezerwacji",
   "pendingCancelSuccess": "Rezerwacja anulowana",

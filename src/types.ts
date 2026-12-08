@@ -17,6 +17,8 @@ export type StatusMachineConfig = {
   /** Status treated as "confirmed" — fires beforeBookingConfirm/afterBookingConfirm. */
   confirmStatus: string
   defaultStatus: string
+  /** Ignore occupancy from this status once the appointment starts. */
+  excludeStartedStatus?: string
   statuses: string[]
   terminalStatuses: string[]
   transitions: Record<string, string[]>
@@ -197,17 +199,17 @@ export type ExternalBusyInterval = { end: string; label?: string; start: string 
  * interval blocks the WHOLE resource, all units) and into the
  * resource-availability endpoint (returned as `external` for distinct
  * rendering). The plugin calls it inside try/catch and treats an error as []
- * (fail-open): a calendar/sync failure must never block a real booking.
+ * (fail-open) unless the resolver explicitly sets `failClosed` for app-owned blocks.
  * Called once per candidate window during slot computation (N calls per
  * request) — keep it cheap: read a local sync table or a per-request cache,
  * never a remote API directly.
  */
-export type GetExternalBusy = (args: {
+export type GetExternalBusy = ((args: {
   end: Date
   req: PayloadRequest
   resourceId: number | string
   start: Date
-}) => Promise<ExternalBusyInterval[]>
+}) => Promise<ExternalBusyInterval[]>) & { failClosed?: boolean }
 
 // --- Component slots (admin UI customization) ---
 
@@ -245,6 +247,7 @@ export type ReservationCalendarConfig = {
    * must not also be listed in `hiddenViews`.
    */
   defaultView?: ReservationCalendarViewMode
+  futurePendingOnly?: boolean
   /**
    * View tabs to hide from the calendar toolbar. Hiding `pending` hides the TAB
    * only — the `pending` status keeps its colour on events and its legend entry.
@@ -262,6 +265,8 @@ export type ReservationCalendarConfig = {
    * light/dark in its own stylesheet.
    */
   statusPresentation?: Partial<Record<string, StatusPresentation>>
+  /** App-owned CRUD collection for one-off resource blocks. */
+  timeBlocksCollection?: string
   /**
    * First day of the week in the month/week grids and the availability
    * overview. `0` = Sunday (default) … `6` = Saturday. Day headers rotate to

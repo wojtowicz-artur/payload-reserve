@@ -6,6 +6,7 @@ import type {
   ResolvedReservationPluginConfig,
 } from '../types.js'
 
+import { activeBookingStatusWhere } from '../services/AvailabilityService.js'
 import {
   createReserveDebug,
   NOOP_RESERVE_DEBUG,
@@ -50,6 +51,7 @@ async function busyFor(args: {
   blockingStatuses: string[]
   capacityMode: 'per-guest' | 'per-reservation'
   end: Date
+  excludeStartedStatus?: string
   /** Slot-holds slug; omit to ignore holds (i.e. when `slotHolds` is off). */
   holdsSlug?: string
   payload: Payload
@@ -61,6 +63,7 @@ async function busyFor(args: {
     blockingStatuses,
     capacityMode,
     end,
+    excludeStartedStatus,
     holdsSlug,
     payload,
     reservationSlug,
@@ -69,7 +72,7 @@ async function busyFor(args: {
   } = args
   const where: Where = {
     and: [
-      { status: { in: blockingStatuses } },
+      activeBookingStatusWhere(blockingStatuses, excludeStartedStatus),
       { startTime: { less_than: end.toISOString() } },
       { endTime: { greater_than: start.toISOString() } },
       { or: [{ resource: { equals: resourceId } }, { 'items.resource': { equals: resourceId } }] },
@@ -132,6 +135,7 @@ export async function buildResourceAvailability(params: {
   blockingStatuses: string[]
   debug?: ReserveDebug
   end: Date
+  excludeStartedStatus?: string
   getExternalBusy?: GetExternalBusy
   /** Slot-holds slug; omit to ignore holds (i.e. when `slotHolds` is off). */
   holdsSlug?: string
@@ -148,6 +152,7 @@ export async function buildResourceAvailability(params: {
     blockingStatuses,
     debug,
     end,
+    excludeStartedStatus,
     getExternalBusy,
     holdsSlug,
     payload,
@@ -248,6 +253,7 @@ export async function buildResourceAvailability(params: {
     blockingStatuses,
     capacityMode,
     end,
+    excludeStartedStatus,
     holdsSlug,
     payload,
     reservationSlug,
@@ -291,6 +297,7 @@ export async function buildResourceAvailability(params: {
         blockingStatuses,
         capacityMode: poolCapacityMode,
         end,
+        excludeStartedStatus,
         holdsSlug,
         payload,
         reservationSlug,
@@ -310,6 +317,7 @@ export async function buildResourceAvailability(params: {
         (iv) => !isNaN(Date.parse(iv.start)) && !isNaN(Date.parse(iv.end)),
       )
     } catch (err) {
+      if (getExternalBusy.failClosed) {throw err}
       trace.dbg('error', { err, resourceId, where: 'getExternalBusy' })
       external = []
     }
@@ -401,6 +409,7 @@ export function createResourceAvailabilityEndpoint(
         blockingStatuses: config.statusMachine.blockingStatuses,
         debug: dbg,
         end: endDate,
+        excludeStartedStatus: config.statusMachine.excludeStartedStatus,
         getExternalBusy: config.getExternalBusy,
         holdsSlug: config.slotHolds.enabled ? config.slugs.holds : undefined,
         payload: req.payload,
