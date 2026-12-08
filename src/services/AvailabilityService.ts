@@ -12,7 +12,7 @@ import {
   doRangesOverlap,
   intersectIntervals,
 } from '../utilities/slotUtils.js'
-import { endOfDayInTimezone } from '../utilities/timezoneUtils.js'
+import { endOfDayInTimezone, isValidDayKey } from '../utilities/timezoneUtils.js'
 
 /** A window during which a resource is occupied. Reservation/sibling
  * occupancies are expanded by buffer times; external intervals (from
@@ -315,6 +315,9 @@ export function peakUnits(occupancies: Occupancy[], start: Date, end: Date): num
   return peak
 }
 
+type ServiceBuffers = Map<string, { after: number; before: number }>
+type ResourceSnapshot = { active?: boolean; capacityMode?: CapacityMode; quantity?: number }
+
 /** Everything occupying a resource near a window, fetched once. */
 export type LoadedOccupancy = {
   capacityMode: CapacityMode
@@ -340,8 +343,10 @@ export async function loadOccupancy(params: {
   payload: Payload
   req: PayloadRequest
   reservationSlug: string
+  resource?: ResourceSnapshot
   resourceId: number | string
   resourceSlug: string
+  serviceBuffers?: ServiceBuffers
   servicesSlug: string
   siblingItems?: ResolvedItem[]
   windowEnd: Date
@@ -367,7 +372,7 @@ export async function loadOccupancy(params: {
 
   // Fetch resource for quantity and capacity mode
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const resource = await (payload.findByID as any)({
+  const resource = params.resource ?? await (payload.findByID as any)({
     id: resourceId,
     collection: resourceSlug,
     depth: 0,
@@ -406,7 +411,7 @@ export async function loadOccupancy(params: {
   })
 
   // Per-call cache: fetch each distinct service's buffers at most once
-  const bufferCache = new Map<string, { after: number; before: number }>()
+  const bufferCache: ServiceBuffers = params.serviceBuffers ?? new Map()
   const bufferFor = async (
     serviceId: number | string | undefined,
   ): Promise<{ after: number; before: number }> => {
@@ -602,9 +607,7 @@ export async function loadOccupancy(params: {
  * per-resource `skip` traces inside a loop, not return points — they funnel
  * into `no_windows` — and stay debug-only.
  *
- * `window_too_short` is reachable only from the general (non-full-day) branch:
- * the full-day branch returns `no_windows` before it, so it always has at least
- * one candidate.
+ * `window_too_short` is reachable only from the general (non-full-day) branch.
  */
 export type EmptyReason =
   | 'all_slots_taken'
@@ -615,7 +618,7 @@ export type EmptyReason =
   | 'service_inactive'
   | 'window_too_short'
 
-export async function getAvailableSlots(params: {
+type GetAvailableSlotsParams = {
   blockingStatuses: string[]
   date: Date | string
   /** Optional tracer — emits per-stage slot-generation lines when enabled. */
@@ -651,8 +654,94 @@ export async function getAvailableSlots(params: {
   scheduleSlug: string
   serviceId: number | string
   serviceSlug: string
+  /** Restrict the result to this exact slot start on the same scheduling grid. */
+  startTime?: Date
   timeZone?: string
-}): Promise<{ reason?: EmptyReason; slots: Array<{ end: Date; start: Date }> }> {
+}
+
+type Slot = { end: Date; start: Date }
+type AvailableSlots = { reason?: EmptyReason; slots: Slot[] }
+type ResourceId = number | string
+type SlotService = {
+  active?: boolean
+  bufferTimeAfter?: number
+  bufferTimeBefore?: number
+  duration?: number
+  durationType?: DurationType
+}
+type AvailabilityCache = {
+  occupancies: Map<string, LoadedOccupancy>
+  range: Slot
+  resources: Map<string, null | ResourceSnapshot>
+  schedules: Map<string, Array<Record<string, unknown>>>
+  service?: SlotService
+  serviceBuffers: ServiceBuffers
+}
+type GetAvailableSlotsForDaysParams = {
+  /** Business day keys in YYYY-MM-DD format, spanning at most 90 calendar days. */
+  dates: readonly string[]
+  /** All resources in a group must be free. Groups are evaluated independently. */
+  resourceGroups: readonly (readonly ResourceId[])[]
+} & Omit<
+  GetAvailableSlotsParams,
+  'date' | 'resourceId' | 'resourceIds' | 'startTime'
+>
+
+/**
+ * Evaluate one service over several dates and alternative resource groups in a
+ * single read. Days and group results follow the caller's order. Nothing is
+ * cached across invocations or shared with reservation writes.
+ */
+export async function getAvailableSlotsForDays({
+  dates,
+  resourceGroups,
+  ...params
+}: GetAvailableSlotsForDaysParams): Promise<Array<{ date: string; groups: AvailableSlots[] }>> {
+  if (!dates.length) {
+    return []
+  }
+  if (dates.some((date) => !isValidDayKey(date))) {
+    throw new RangeError('Expected business dates in YYYY-MM-DD format')
+  }
+
+  const sortedDates = [...dates].sort()
+  const dayMs = 86_400_000
+  const firstDay = Date.parse(sortedDates[0])
+  const lastDay = Date.parse(sortedDates[sortedDates.length - 1])
+  if (lastDay - firstDay >= 90 * dayMs) {
+    throw new RangeError('Slot dates must span at most 90 calendar days')
+  }
+
+  const cache: AvailabilityCache = {
+    occupancies: new Map(),
+    // Pad the UTC bounds to cover all local schedule times regardless of offset.
+    range: {
+      end: new Date(lastDay + 2 * dayMs),
+      start: new Date(firstDay - dayMs),
+    },
+    resources: new Map(),
+    schedules: new Map(),
+    serviceBuffers: new Map(),
+  }
+  const days: Array<{ date: string; groups: AvailableSlots[] }> = []
+  for (const date of dates) {
+    const groups: AvailableSlots[] = []
+    for (const ids of resourceGroups) {
+      groups.push(await calculateAvailableSlots({ ...params, date, resourceIds: [...ids] }, cache))
+    }
+    days.push({ date, groups })
+  }
+  return days
+}
+
+export function getAvailableSlots(params: GetAvailableSlotsParams): Promise<AvailableSlots> {
+  return calculateAvailableSlots(params)
+}
+
+async function calculateAvailableSlots(
+  params: GetAvailableSlotsParams,
+  cache?: AvailabilityCache,
+): Promise<AvailableSlots> {
   const {
     blockingStatuses,
     date,
@@ -671,6 +760,7 @@ export async function getAvailableSlots(params: {
     scheduleSlug,
     serviceId,
     serviceSlug,
+    startTime,
     timeZone,
   } = params
 
@@ -698,7 +788,7 @@ export async function getAvailableSlots(params: {
 
   // 1. Service for duration + buffer times (from the primary service)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const service = await (payload.findByID as any)({
+  const service: SlotService = cache?.service ?? await (payload.findByID as any)({
     id: serviceId,
     collection: serviceSlug,
     depth: 0,
@@ -709,15 +799,22 @@ export async function getAvailableSlots(params: {
     req,
   })
 
+  if (cache && !cache.service) {
+    cache.service = service
+    cache.serviceBuffers.set(String(serviceId), {
+      after: service.bufferTimeAfter ?? 0,
+      before: service.bufferTimeBefore ?? 0,
+    })
+  }
   if (enforceActive !== false && service?.active === false) {
     trace.dbg('empty', { reason: 'service_inactive', serviceId })
     return { reason: 'service_inactive', slots: [] }
   }
 
-  const duration = (service.duration as number) ?? 60
-  const bufferBefore = (service.bufferTimeBefore as number) ?? 0
-  const bufferAfter = (service.bufferTimeAfter as number) ?? 0
-  const durationType = ((service.durationType as string) ?? 'fixed') as DurationType
+  const duration = service.duration ?? 60
+  const bufferBefore = service.bufferTimeBefore ?? 0
+  const bufferAfter = service.bufferTimeAfter ?? 0
+  const durationType = service.durationType ?? 'fixed'
   trace.dbg('service', { bufferAfter, bufferBefore, duration, durationType })
 
   // 2. Per resource: fetch schedules and resolve to windows. A resource with >=1
@@ -725,21 +822,24 @@ export async function getAvailableSlots(params: {
   //    schedules is capacity-only and contributes no time windows.
   const scheduleBearingWindowLists: Array<Array<{ end: Date; start: Date }>> = []
   for (const rid of ids) {
+    const key = String(rid)
     // This read exists solely to feed the active check below — skip it
     // entirely when enforceActive is off so an opted-out consumer doesn't pay
     // for a findByID whose result is never read.
     if (enforceActive !== false) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const resourceDoc = await (payload.findByID as any)({
-        id: rid,
-        collection: resourceSlug,
-        depth: 0,
-        overrideAccess: true,
-        // Skip joins — internal logic never reads them, and without this every
-        // resource read becomes an aggregation with a $lookup.
-        joins: false,
-        req,
-      }).catch(() => null)
+      const resourceDoc: null | ResourceSnapshot | undefined = cache?.resources.has(key)
+        ? cache.resources.get(key)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        : await (payload.findByID as any)({
+            id: rid,
+            collection: resourceSlug,
+            depth: 0,
+            overrideAccess: true,
+            // Skip the resource joins; capacity and active status are scalar fields.
+            joins: false,
+            req,
+          }).catch(() => null)
+      cache?.resources.set(key, resourceDoc ?? null)
       if (resourceDoc?.active === false) {
         trace.dbg('empty', { reason: 'resource_inactive', resourceId: rid })
         return { reason: 'resource_inactive', slots: [] }
@@ -747,19 +847,21 @@ export async function getAvailableSlots(params: {
     }
 
     const scheduleWhere = { and: [{ resource: { equals: rid } }, { active: { equals: true } }] }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { docs: schedules } = await (payload.find as any)({
-      collection: scheduleSlug,
-      depth: 0,
-      limit: 100,
-      overrideAccess: true,
-      req,
-      where: scheduleWhere,
-    })
+    const schedules: Array<Record<string, unknown>> = cache?.schedules.get(key)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ?? (await (payload.find as any)({
+        collection: scheduleSlug,
+        depth: 0,
+        limit: 100,
+        overrideAccess: true,
+        req,
+        where: scheduleWhere,
+      })).docs
+    cache?.schedules.set(key, schedules)
     trace.dbg('schedules', {
-      activeFlags: (schedules as Array<Record<string, unknown>>).map((s) => s.active),
+      activeFlags: schedules.map((schedule) => schedule.active),
       resourceId: rid,
-      rowsFound: (schedules as unknown[]).length,
+      rowsFound: schedules.length,
       scheduleWhere,
     })
     if (!schedules || schedules.length === 0) {
@@ -769,7 +871,7 @@ export async function getAvailableSlots(params: {
     // A11: an exception on ANY of the resource's schedules makes the whole
     // resource unavailable that day — not just the schedule it's recorded on.
     let matched: { exception: unknown; scheduleId: unknown } | undefined
-    for (const s of schedules as Array<Record<string, unknown>>) {
+    for (const s of schedules) {
       const exs = (s.exceptions as Array<{ date: string; endDate?: string }> | undefined) ?? []
       if (isExceptionDate(date, exs, tz)) {
         matched = { exception: exs.find((e) => isExceptionDate(date, [e], tz)), scheduleId: s.id }
@@ -844,15 +946,17 @@ export async function getAvailableSlots(params: {
     stepSize: Math.min(effectiveDuration, 15),
   })
 
-  // One load per resource for the whole day; every candidate below is then
-  // evaluated in memory. The window is the day's ranges widened by the largest
-  // buffer a candidate can carry, so it covers every candidate's blocked window.
+  // For a selected appointment read only the buffered candidate window.
+  // Full-day slots use their schedule's end, which can differ between ranges.
+  const selectedStart = durationType === 'full-day' ? undefined : startTime
   const dayStart = addMinutes(
-    new Date(Math.min(...timeRanges.map((r) => r.start.getTime()))),
+    selectedStart ?? new Date(Math.min(...timeRanges.map((r) => r.start.getTime()))),
     -bufferBefore,
   )
   const dayEnd = addMinutes(
-    new Date(Math.max(...timeRanges.map((r) => r.end.getTime()))),
+    selectedStart
+      ? addMinutes(selectedStart, effectiveDuration)
+      : new Date(Math.max(...timeRanges.map((r) => r.end.getTime()))),
     bufferAfter,
   )
   const loaded = new Map<string, LoadedOccupancy>()
@@ -860,21 +964,36 @@ export async function getAvailableSlots(params: {
     const key = String(rid)
     let hit = loaded.get(key)
     if (!hit) {
-      hit = await loadOccupancy({
-        blockingStatuses,
-        debug: trace,
-        excludeReservationId,
-        getExternalBusy,
-        holdsSlug,
-        payload,
-        req,
-        reservationSlug,
-        resourceId: rid,
-        resourceSlug,
-        servicesSlug: serviceSlug,
-        windowEnd: dayEnd,
-        windowStart: dayStart,
-      })
+      let occupancy = cache?.occupancies.get(key)
+      if (!occupancy) {
+        occupancy = await loadOccupancy({
+          blockingStatuses,
+          debug: trace,
+          excludeReservationId,
+          getExternalBusy,
+          holdsSlug,
+          payload,
+          req,
+          reservationSlug,
+          resource: cache?.resources.get(key) ?? undefined,
+          resourceId: rid,
+          resourceSlug,
+          serviceBuffers: cache?.serviceBuffers,
+          servicesSlug: serviceSlug,
+          windowEnd: cache ? addMinutes(cache.range.end, bufferAfter) : dayEnd,
+          windowStart: cache ? addMinutes(cache.range.start, -bufferBefore) : dayStart,
+        })
+        cache?.occupancies.set(key, occupancy)
+      }
+      // Only scan occupancies that can touch a candidate on this day.
+      hit = cache
+        ? {
+            ...occupancy,
+            occupancies: occupancy.occupancies.filter(
+              ({ blockedEnd, blockedStart }) => blockedStart < dayEnd && blockedEnd > dayStart,
+            ),
+          }
+        : occupancy
       loaded.set(key, hit)
     }
     return hit
@@ -920,6 +1039,9 @@ export async function getAvailableSlots(params: {
   if (durationType === 'full-day') {
     let candidatesGenerated = 0
     for (const range of timeRanges) {
+      if (startTime && range.start.getTime() !== startTime.getTime()) {
+        continue
+      }
       candidatesGenerated++
       if (await allAvailable(range.start, range.end, 0, 0)) {
         availableSlots.push({ end: range.end, start: range.start })
@@ -941,7 +1063,13 @@ export async function getAvailableSlots(params: {
   let candidatesGenerated = 0
 
   for (const range of timeRanges) {
-    let candidateStart = new Date(range.start)
+    if (startTime) {
+      const offset = startTime.getTime() - range.start.getTime()
+      if (offset < 0 || offset % (stepSize * 60_000) !== 0) {
+        continue
+      }
+    }
+    let candidateStart = startTime ?? new Date(range.start)
 
     while (true) {
       const candidateEnd = addMinutes(candidateStart, effectiveDuration)
@@ -954,6 +1082,9 @@ export async function getAvailableSlots(params: {
         availableSlots.push({ end: candidateEnd, start: new Date(candidateStart) })
       }
 
+      if (startTime) {
+        break
+      }
       candidateStart = addMinutes(candidateStart, stepSize)
     }
   }

@@ -22,6 +22,12 @@ import './ReservationDetail.css'
 
 const styles = classMap('reserve-detail')
 
+type ReservationDetailField = {
+  label: string
+  name: string
+  options: ReadonlyArray<{ label: string; value: string }>
+}
+
 export type ReservationDetailProps = {
   /** Called when the user chooses Edit; the calendar swaps to the document drawer. */
   onEdit?: (id: string) => void
@@ -139,6 +145,10 @@ export const ReservationDetail: React.FC<ReservationDetailProps> = ({ onEdit }) 
   const resourceNames = formatResourceNames(doc)
   const [primaryResource, ...additionalResources] = resourceNames
   const isGuest = Boolean(doc.guest && !doc.customer)
+  const { reservationDetailFields } = (config.admin?.custom ?? {}) as {
+    reservationDetailFields?: readonly ReservationDetailField[]
+  }
+  const fields: Record<string, unknown> = doc
 
   return (
     <div className={styles.wrapper}>
@@ -176,6 +186,10 @@ export const ReservationDetail: React.FC<ReservationDetailProps> = ({ onEdit }) 
             </span>
           </DetailRow>
         )}
+        {reservationDetailFields?.map(({ name, label, options }) => {
+          const option = options.find(({ value }) => value === fields[name])
+          return option ? <DetailRow key={name} label={label} value={option.label} /> : null
+        })}
         {doc.cancellationReason && (
           <DetailRow
             label={t('reservation:detailCancellationReason')}

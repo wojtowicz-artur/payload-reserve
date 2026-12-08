@@ -13,6 +13,11 @@ import { DEFAULT_STATUS_MACHINE } from './testUtils/statusMachines.js'
 const mockConfig = {
   admin: {
     custom: {
+      reservationDetailFields: [{
+        label: 'Payment method',
+        name: 'paymentMethod',
+        options: [{ label: 'Paid online', value: 'online' }],
+      }],
       reservationSlugs: { reservations: 'reservations' },
       reservationStatusMachine: DEFAULT_STATUS_MACHINE,
       reservationTimezone: 'UTC',
@@ -87,6 +92,14 @@ describe('ReservationDetail', () => {
     // pending -> [confirmed, cancelled]
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+  })
+
+  it('renders the label for a configured select field on the reservation', () => {
+    const doc = { ...baseDoc, paymentMethod: 'online' }
+    renderDetail(doc)
+
+    expect(screen.getByText('Payment method')).toBeTruthy()
+    expect(screen.getByText('Paid online')).toBeTruthy()
   })
 
   it('shows the guest name in place of a customer for a guest booking', () => {

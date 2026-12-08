@@ -125,8 +125,8 @@ export function resolveScheduleForDate(
     for (const slot of slots) {
       if (slot.day === dayOfWeek) {
         ranges.push({
-          end: combineDayKeyAndTime(dayKey, slot.endTime, timeZone),
-          start: combineDayKeyAndTime(dayKey, slot.startTime, timeZone),
+          end: combineDayKeyAndTime(dayKey, slot.endTime, timeZone, 'later'),
+          start: combineDayKeyAndTime(dayKey, slot.startTime, timeZone, 'compatible'),
         })
       }
     }
@@ -136,8 +136,8 @@ export function resolveScheduleForDate(
       const slotDayKey = dateFieldToDayKey(slot.date)
       if (slotDayKey === dayKey) {
         ranges.push({
-          end: combineDayKeyAndTime(dayKey, slot.endTime, timeZone),
-          start: combineDayKeyAndTime(dayKey, slot.startTime, timeZone),
+          end: combineDayKeyAndTime(dayKey, slot.endTime, timeZone, 'later'),
+          start: combineDayKeyAndTime(dayKey, slot.startTime, timeZone, 'compatible'),
         })
       }
     }

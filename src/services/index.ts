@@ -3,6 +3,7 @@ export {
   checkAvailability,
   computeEndTime,
   getAvailableSlots,
+  getAvailableSlotsForDays,
   isBlockingStatus,
   validateTransition,
 } from './AvailabilityService.js'

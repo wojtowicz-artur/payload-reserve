@@ -10,6 +10,7 @@ export {
   checkAvailability,
   computeEndTime,
   getAvailableSlots,
+  getAvailableSlotsForDays,
   isBlockingStatus,
   validateTransition,
 } from './services/index.js'

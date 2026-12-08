@@ -1,3 +1,5 @@
+import { Temporal } from 'temporal-polyfill'
+
 import type { DayOfWeek } from '../types.js'
 
 const DAY_BY_UTC_INDEX: DayOfWeek[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
@@ -157,12 +159,23 @@ function offsetMs(timeZone: string, utcDate: Date): number {
  * late on the prior calendar day); fall-back ambiguous times resolve to one
  * consistent occurrence.
  */
-export function combineDayKeyAndTime(dayKey: string, time: string, timeZone: string): Date {
+export function combineDayKeyAndTime(
+  dayKey: string,
+  time: string,
+  timeZone: string,
+  disambiguation?: Temporal.DisambiguationOptions['disambiguation'],
+): Date {
   if (!DAY_KEY_RE.test(dayKey)) {
     throw new Error(`Invalid day key "${dayKey}" — expected YYYY-MM-DD`)
   }
   if (!TIME_RE.test(time)) {
     throw new Error(`Invalid time "${time}" — expected HH:mm`)
+  }
+  if (disambiguation) {
+    const instant = Temporal.PlainDateTime.from(`${dayKey}T${time}`).toZonedDateTime(timeZone, {
+      disambiguation,
+    })
+    return new Date(instant.epochMilliseconds)
   }
   const [y, mo, d] = dayKey.split('-').map(Number)
   const [h, mi] = time.split(':').map(Number)

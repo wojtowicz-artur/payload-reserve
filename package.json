@@ -1,6 +1,6 @@
 {
   "name": "payload-reserve",
-  "version": "5.0.0-next.1",
+  "version": "5.0.0-next.1.relax.1",
   "description": "A Payload CMS plugin for reservation and booking management with conflict detection, status workflows, and calendar UI",
   "keywords": [
     "payload",
@@ -16,11 +16,11 @@
   "author": "elghaied",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/elghaied/payload-reserve.git"
+    "url": "git+https://github.com/wojtowicz-artur/payload-reserve.git"
   },
-  "homepage": "https://github.com/elghaied/payload-reserve#readme",
+  "homepage": "https://github.com/wojtowicz-artur/payload-reserve#readme",
   "bugs": {
-    "url": "https://github.com/elghaied/payload-reserve/issues"
+    "url": "https://github.com/wojtowicz-artur/payload-reserve/issues"
   },
   "type": "module",
   "exports": {
@@ -70,6 +70,9 @@
     "test:e2e": "playwright test",
     "test:int": "vitest",
     "prepublishOnly": "pnpm build"
+  },
+  "dependencies": {
+    "temporal-polyfill": "1.0.9"
   },
   "devDependencies": {
     "@changesets/cli": "^2.30.0",
