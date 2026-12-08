@@ -31,6 +31,6 @@ export type CalendarReservation = {
 }
 
 export type ResourceOption = {
-  id: string
+  id: number | string
   name: string
 }

@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { CalendarViewProps } from '../../src/components/CalendarView/index.js'
-import type { CalendarReservation } from '../../src/components/shared/types.js'
+import type { CalendarReservation, ResourceOption } from '../../src/components/shared/types.js'
 import type { ReservationCalendarConfig } from '../../src/types.js'
 
 import { makeT } from './testUtils/pluginT.js'
@@ -48,6 +48,7 @@ const mocks = vi.hoisted(() => {
       }
     }),
     openSlugs,
+    renderDocumentDrawer: vi.fn(),
     windowInfo: { breakpoints: {} as Record<string, boolean>, eventsFired: 0 },
   }
 })
@@ -85,7 +86,10 @@ vi.mock('@payloadcms/ui', async (importOriginal) => {
     // vi.mock stub named to match the real hook it replaces, not an actual React hook.
     // eslint-disable-next-line @eslint-react/hooks-extra/no-redundant-custom-hook
     useDocumentDrawer: () => [
-      () => <div data-testid="doc-drawer" />,
+      ({ initialData }: { initialData?: Record<string, unknown> }) => {
+        mocks.renderDocumentDrawer(initialData)
+        return <div data-testid="doc-drawer" />
+      },
       () => null,
       { openDrawer: mocks.openDrawer },
     ],
@@ -125,8 +129,8 @@ function requestUrl(input: RequestInfo | URL): string {
 /**
  * Routes the calendar's several concurrent fetches by URL shape:
  * `/reserve/effective-timezone` (404 — keeps the static UTC fallback),
- * `/api/resources` (empty — no filter dropdown, no resource-availability
- * fetch), a `PATCH /api/reservations/:id` status mutation (always succeeds),
+ * `/api/resources` (empty by default), a `PATCH /api/reservations/:id`
+ * status mutation (always succeeds),
  * and `GET /api/reservations` split by whether it carries a `status` filter
  * (pending count/list) or a `startTime` range (the main calendar fetch),
  * further split by `depth` for the pending count (`depth=0`) vs the pending
@@ -143,6 +147,7 @@ function makeFetchMock(
     pending?: CalendarReservation[]
     reservations?: CalendarReservation[]
     reservationsSequence?: CalendarReservation[][]
+    resources?: ResourceOption[]
   } = {},
 ) {
   const pending = opts.pending ?? []
@@ -154,7 +159,8 @@ function makeFetchMock(
       return Promise.resolve(jsonResponse({}, 404))
     }
     if (url.includes('/api/resources')) {
-      return Promise.resolve(jsonResponse({ docs: [], totalDocs: 0 }))
+      const docs = opts.resources ?? []
+      return Promise.resolve(jsonResponse({ docs, totalDocs: docs.length }))
     }
     if (url.includes('/api/reservations')) {
       if ((init?.method ?? 'GET') === 'PATCH') {
@@ -289,6 +295,20 @@ afterEach(() => {
 })
 
 describe('CalendarView', () => {
+  it.each([2, '002'])('prefills the create drawer with the native resource ID %j', async (id) => {
+    setDesktopViewport()
+    await renderCalendar({}, makeFetchMock({
+      resources: [{ id, name: 'Selected staff member' }, { id: 3, name: 'Other staff member' }],
+    }))
+
+    const filter = await screen.findByRole('combobox', { name: 'Filter by resource' })
+    fireEvent.change(filter, { target: { value: String(id) } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create New' }))
+
+    expect(mocks.openDrawer).toHaveBeenCalledOnce()
+    expect(mocks.renderDocumentDrawer).toHaveBeenLastCalledWith(expect.objectContaining({ resource: id }))
+  })
+
   it('renders fetched reservations as event pills', async () => {
     await renderCalendar({}, makeFetchMock({ reservations: [reservationA, reservationB] }))
 
@@ -675,11 +695,11 @@ describe('CalendarView month navigation', () => {
       })
     expect(screen.getByText(monthLabel(0))).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: '→' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next period' }))
     // A bare setMonth from Jan 31 lands on "Feb 31" → Mar 3 and skips February.
     expect(screen.getByText(monthLabel(1))).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: '→' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next period' }))
     expect(screen.getByText(monthLabel(2))).toBeTruthy()
   })
 })

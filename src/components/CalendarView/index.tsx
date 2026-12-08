@@ -373,7 +373,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
         const url = `${config.serverURL ?? ''}${config.routes.api}/${resourceSlug}?${params}`
         const response = await fetch(url)
         const result = await response.json()
-        const docs: Array<{ id: string; name?: string }> = result.docs ?? []
+        const docs: Array<{ id: ResourceOption['id']; name?: string }> = result.docs ?? []
         setResources(docs.map((d) => ({ id: d.id, name: d.name ?? '' })))
         // Single-resource installs have no resource filter (it renders only for 2+),
         // so nothing could ever select the resource and the week/day availability
@@ -749,20 +749,26 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
   )
 
   const currentDay = getDayKeyInTimezone(currentDate, reservationTimezone)
+  const requestNewReservation = useCallback((startTime: string, resourceKey: string) => {
+    // The filter uses string keys, but Payload relationships need the resource's native ID.
+    const resource = resources.find(({ id }) => sameId(id, resourceKey))?.id
+    requestDrawer(null, { startTime, ...(resource === undefined ? {} : { resource }) })
+  }, [requestDrawer, resources])
+
   const handleCreateNew = useCallback(() => {
-    requestDrawer(null, {
-      startTime: instantAtHour(currentDay, 9, reservationTimezone).toISOString(),
-      ...(selectedResourceId ? { resource: selectedResourceId } : {}),
-    })
-  }, [currentDay, requestDrawer, reservationTimezone, selectedResourceId])
+    requestNewReservation(
+      instantAtHour(currentDay, 9, reservationTimezone).toISOString(),
+      selectedResourceId,
+    )
+  }, [currentDay, requestNewReservation, reservationTimezone, selectedResourceId])
 
   const handleSlotAction = useCallback((startAt: string, resource: string) => {
     if (timeBlocksCollection) {
       setSlotAction({ mode: 'choose', resource, startAt })
       return
     }
-    requestDrawer(null, { startTime: startAt, ...(resource ? { resource } : {}) })
-  }, [requestDrawer, timeBlocksCollection])
+    requestNewReservation(startAt, resource)
+  }, [requestNewReservation, timeBlocksCollection])
 
   const handleDateClick = useCallback((date: Date) => {
     handleSlotAction(date.toISOString(), selectedResourceId)
@@ -1966,10 +1972,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
           onClose={() => setSlotAction(null)}
           onNewVisit={() => {
             setSlotAction(null)
-            requestDrawer(null, {
-              startTime: slotAction.startAt,
-              ...(slotAction.resource ? { resource: slotAction.resource } : {}),
-            })
+            requestNewReservation(slotAction.startAt, slotAction.resource)
           }}
           onSaved={() => setBlockRevision((revision) => revision + 1)}
           resources={resources}

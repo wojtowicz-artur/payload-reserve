@@ -4,6 +4,7 @@ import React from 'react'
 
 import type { PluginT } from '../../translations/index.js'
 import type { SlotState } from '../../utilities/computeSlotStates.js'
+import type { ResourceOption } from '../shared/types.js'
 
 import { safeLocale } from '../../utilities/adminLocale.js'
 import { gridInstant } from '../../utilities/calendarGrid.js'
@@ -14,8 +15,6 @@ import './CalendarView.css'
 import { useResourceAvailability } from './useResourceAvailability.js'
 
 const styles = classMap('reserve-calendar')
-
-type LaneResource = { id: string; name: string }
 
 const SLOT_STATE_KEYS: Record<SlotState, string> = {
   external: 'reservation:slotExternal',
@@ -38,7 +37,7 @@ function Lane({
   day: Date
   endHour: number
   onBook: (resourceId: string, startIso: string) => void
-  resource: LaneResource
+  resource: ResourceOption
   startHour: number
   timeZone: string
 }) {
@@ -50,7 +49,8 @@ function Lane({
   const dayStart = gridInstant(isoDay, startHour, timeZone)
   const dayEnd = gridInstant(isoDay, endHour, timeZone)
 
-  const { data } = useResourceAvailability(apiBase, resource.id, dayStart, dayEnd)
+  const resourceKey = String(resource.id)
+  const { data } = useResourceAvailability(apiBase, resourceKey, dayStart, dayEnd)
   const dayAvail = data?.days.find((d) => d.date === isoDay)
 
   const slots = dayAvail
@@ -97,11 +97,11 @@ function Lane({
               aria-label={slotLabel}
               className={`${styles.laneCell} ${cls}`}
               key={s.start.toISOString()}
-              onClick={() => onBook(resource.id, s.start.toISOString())}
+              onClick={() => onBook(resourceKey, s.start.toISOString())}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault()
-                  onBook(resource.id, s.start.toISOString())
+                  onBook(resourceKey, s.start.toISOString())
                 }
               }}
               role="button"
@@ -134,7 +134,7 @@ export function LaneTimelineView({
   day: Date
   endHour: number
   onBook: (resourceId: string, startIso: string) => void
-  resources: LaneResource[]
+  resources: ResourceOption[]
   startHour: number
   timeZone: string
 }) {
