@@ -49,6 +49,7 @@ const mocks = vi.hoisted(() => {
     }),
     openSlugs,
     renderDocumentDrawer: vi.fn(),
+    user: { id: 'reception', collection: 'users' },
     windowInfo: { breakpoints: {} as Record<string, boolean>, eventsFired: 0 },
   }
 })
@@ -71,6 +72,8 @@ vi.mock('@payloadcms/ui', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   return {
     ...actual,
+    // eslint-disable-next-line @eslint-react/hooks-extra/no-redundant-custom-hook
+    useAuth: () => ({ user: mocks.user }),
     // Renders the `Header` slot too: Payload's real Drawer drops its own
     // header (and the visible close button in it) whenever `Header` is
     // supplied, so the close affordance under test lives in ours.
@@ -86,9 +89,9 @@ vi.mock('@payloadcms/ui', async (importOriginal) => {
     // vi.mock stub named to match the real hook it replaces, not an actual React hook.
     // eslint-disable-next-line @eslint-react/hooks-extra/no-redundant-custom-hook
     useDocumentDrawer: () => [
-      ({ initialData }: { initialData?: Record<string, unknown> }) => {
+      ({ initialData, onSave }: { initialData?: Record<string, unknown>; onSave: () => void }) => {
         mocks.renderDocumentDrawer(initialData)
-        return <div data-testid="doc-drawer" />
+        return <div data-testid="doc-drawer"><button onClick={onSave} type="button">Save reservation</button></div>
       },
       () => null,
       { openDrawer: mocks.openDrawer },
@@ -144,6 +147,7 @@ function requestUrl(input: RequestInfo | URL): string {
  */
 function makeFetchMock(
   opts: {
+    availability?: (url: string, init?: RequestInit) => Promise<Response>
     pending?: CalendarReservation[]
     reservations?: CalendarReservation[]
     reservationsSequence?: CalendarReservation[][]
@@ -157,6 +161,9 @@ function makeFetchMock(
     const url = requestUrl(input)
     if (url.includes('/reserve/effective-timezone')) {
       return Promise.resolve(jsonResponse({}, 404))
+    }
+    if (url.includes('/reserve/resource-availability')) {
+      return opts.availability?.(url, init) ?? Promise.resolve(jsonResponse({ days: [], external: [] }))
     }
     if (url.includes('/api/resources')) {
       const docs = opts.resources ?? []
@@ -291,6 +298,8 @@ afterEach(() => {
   mocks.openSlugs.length = 0
   mocks.windowInfo = { breakpoints: {}, eventsFired: 0 }
   mocks.language = 'en'
+  mocks.user = { id: 'reception', collection: 'users' }
+  document.cookie = 'payload-tenant=; Max-Age=0; path=/'
   mockConfig.admin.custom.reservationCalendar = undefined
 })
 
@@ -723,5 +732,87 @@ describe('CalendarView admin language', () => {
       /janv\.|févr\.|mars|avr\.|mai|juin|juil\.|août|sept\.|oct\.|nov\.|déc\./,
     )
     expect(label?.textContent).not.toMatch(/August/)
+  })
+})
+
+describe('CalendarView availability reads', () => {
+  it('shares one full-day result across the day grid and lanes, then refetches after a reservation save', async () => {
+    setDesktopViewport()
+    mockConfig.admin.custom.reservationCalendar = { defaultView: 'day' }
+    const availability = vi.fn((url: string) => {
+      const params = new URL(url, 'https://example.test').searchParams
+      const start = params.get('start')!
+      return Promise.resolve(jsonResponse({
+        busy: [],
+        capacityMode: 'per-reservation',
+        days: [{ date: start.slice(0, 10), shiftWindows: [{ end: params.get('end'), start }], timeOff: [] }],
+        external: [],
+        quantity: 1,
+        requiredPools: [],
+      }))
+    })
+    await renderCalendar({}, makeFetchMock({
+      availability,
+      resources: [{ id: 'r1', name: 'Chair 1' }, { id: 'r2', name: 'Chair 2' }],
+    }))
+    const filter = await screen.findByRole('combobox', { name: 'Filter by resource' })
+    expect(availability).not.toHaveBeenCalled()
+    fireEvent.change(filter, { target: { value: 'r1' } })
+    await waitFor(() => expect(availability).toHaveBeenCalledOnce())
+    await waitFor(() => expect(document.querySelector('.reserve-calendar__slotFree')).not.toBeNull())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lanes' }))
+    expect(await screen.findAllByRole('button', { name: /— Free/ })).not.toHaveLength(0)
+    expect(availability).toHaveBeenCalledOnce()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next period' }))
+    await waitFor(() => expect(availability).toHaveBeenCalledTimes(2))
+    expect(await screen.findAllByRole('button', { name: /— Free/ })).not.toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Previous period' }))
+    expect(await screen.findAllByRole('button', { name: /— Free/ })).not.toHaveLength(0)
+    expect(availability).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save reservation' }))
+    await waitFor(() => expect(availability).toHaveBeenCalledTimes(3))
+    expect(availability.mock.calls[2][0]).toBe(availability.mock.calls[0][0])
+    fireEvent.click(screen.getByRole('button', { name: 'Next period' }))
+    await waitFor(() => expect(availability).toHaveBeenCalledTimes(4))
+    expect(availability.mock.calls[3][0]).toBe(availability.mock.calls[1][0])
+  })
+
+  it('aborts the obsolete resource request and never reuses staff availability across user or tenant changes', async () => {
+    setDesktopViewport()
+    mockConfig.admin.custom.reservationCalendar = { defaultView: 'day' }
+    let obsolete: AbortSignal | undefined
+    const availability = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes('resource=r1')) {
+        obsolete = init?.signal ?? undefined
+        return new Promise<Response>(() => {})
+      }
+      return Promise.resolve(jsonResponse({ days: [], external: [] }))
+    })
+    const { rerenderSame } = await renderCalendar({}, makeFetchMock({
+      availability,
+      resources: [{ id: 'r1', name: 'Chair 1' }, { id: 'r2', name: 'Chair 2' }],
+    }))
+    async function select(resource: string) {
+      const filter = await screen.findByRole('combobox', { name: 'Filter by resource' })
+      fireEvent.change(filter, { target: { value: resource } })
+    }
+    await select('r1')
+    await waitFor(() => expect(obsolete?.aborted).toBe(false))
+    await select('r2')
+    await waitFor(() => expect(obsolete?.aborted).toBe(true))
+    expect(availability).toHaveBeenCalledTimes(2)
+
+    mocks.user = { id: 'another-staff-member', collection: 'users' }
+    rerenderSame()
+    await select('r2')
+    await waitFor(() => expect(availability).toHaveBeenCalledTimes(3))
+
+    document.cookie = 'payload-tenant=another-tenant; path=/'
+    rerenderSame()
+    await select('r2')
+    await waitFor(() => expect(availability).toHaveBeenCalledTimes(4))
   })
 })

@@ -153,6 +153,8 @@
   "errorGuestContactRequired": "Gastbuchungen erfordern eine E-Mail-Adresse oder Telefonnummer.",
   "errorGuestNotAllowed": "Gastbuchungen sind für diese Leistung nicht zulässig.",
   "pickPrompt": "Wählen Sie eine Leistung und einen Mitarbeiter, um verfügbare Zeiten anzuzeigen.",
+  "availabilityLoadError": "Die Verfügbarkeit konnte nicht geladen werden.",
+  "availabilityRetry": "Erneut versuchen",
   "pickLoading": "Verfügbare Zeiten werden geladen…",
   "pickNone": "Keine verfügbaren Zeiten für diesen Tag.",
   "laneNoResources": "Keine aktiven Ressourcen zum Anzeigen.",

@@ -153,6 +153,8 @@
   "errorGuestContactRequired": "Misafir rezervasyonları bir e-posta veya telefon numarası gerektirir.",
   "errorGuestNotAllowed": "Bu hizmet için misafir rezervasyonlarına izin verilmiyor.",
   "pickPrompt": "Müsait saatleri görmek için bir hizmet ve personel seçin.",
+  "availabilityLoadError": "Uygun saatler yüklenemedi.",
+  "availabilityRetry": "Tekrar dene",
   "pickLoading": "Müsait saatler yükleniyor…",
   "pickNone": "Bu gün için müsait saat yok.",
   "laneNoResources": "Gösterilecek aktif kaynak yok.",

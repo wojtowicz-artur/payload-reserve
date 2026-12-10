@@ -153,6 +153,8 @@
   "errorGuestContactRequired": "Las reservas de invitado requieren un correo electrónico o un número de teléfono.",
   "errorGuestNotAllowed": "Las reservas de invitado no están permitidas para este servicio.",
   "pickPrompt": "Selecciona un servicio y personal para ver los horarios disponibles.",
+  "availabilityLoadError": "No se pudo cargar la disponibilidad.",
+  "availabilityRetry": "Reintentar",
   "pickLoading": "Cargando horarios disponibles…",
   "pickNone": "No hay horarios disponibles para este día.",
   "laneNoResources": "No hay recursos activos que mostrar.",

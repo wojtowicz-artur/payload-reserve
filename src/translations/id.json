@@ -153,6 +153,8 @@
   "errorGuestContactRequired": "Pemesanan tamu memerlukan alamat email atau nomor telepon.",
   "errorGuestNotAllowed": "Pemesanan tamu tidak diizinkan untuk layanan ini.",
   "pickPrompt": "Pilih layanan dan staf untuk melihat waktu yang tersedia.",
+  "availabilityLoadError": "Tidak dapat memuat ketersediaan.",
+  "availabilityRetry": "Coba lagi",
   "pickLoading": "Memuat waktu yang tersedia…",
   "pickNone": "Tidak ada waktu tersedia untuk hari ini.",
   "laneNoResources": "Tidak ada sumber daya aktif untuk ditampilkan.",

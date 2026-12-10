@@ -1,54 +1,22 @@
 'use client'
-import { useEffect, useState } from 'react'
 
-import type { ResourceAvailability } from '../../endpoints/resourceAvailability.js'
+import { useAuth } from '@payloadcms/ui'
+import { useQuery } from '@tanstack/react-query'
 
-/**
- * Fetch a resource's availability (shift windows, time-off, busy, capacity) for
- * a date range. Returns null when no resourceId is given (grid stays unshaded).
- */
+import { AvailabilityReadError, resourceAvailabilityOptions } from '../availability/queries.js'
+
+/** Availability for exactly this resource and range; never carry data over to a different grid. */
 export function useResourceAvailability(
   apiBase: string,
   resourceId: string | undefined,
   rangeStart: Date,
   rangeEnd: Date,
-  refresh = 0,
-): { data: null | ResourceAvailability; loading: boolean } {
-  const [data, setData] = useState<null | ResourceAvailability>(null)
-  const [loading, setLoading] = useState(false)
-  const startIso = rangeStart.toISOString()
-  const endIso = rangeEnd.toISOString()
-
-  useEffect(() => {
-    if (!resourceId) {
-      setData(null)
-      return
-    }
-    // Drop a stale response: switching resource A→B while A's request is in
-    // flight must not shade B's grid with A's windows.
-    let stale = false
-    const load = async () => {
-      setLoading(true)
-      try {
-        const params = new URLSearchParams({
-          end: endIso,
-          resource: String(resourceId),
-          start: startIso,
-        })
-        const res = await fetch(`${apiBase}/reserve/resource-availability?${params.toString()}`)
-        const next = res.ok ? ((await res.json()) as ResourceAvailability) : null
-        if (!stale) {setData(next)}
-      } catch {
-        if (!stale) {setData(null)}
-      } finally {
-        if (!stale) {setLoading(false)}
-      }
-    }
-    void load()
-    return () => {
-      stale = true
-    }
-  }, [apiBase, resourceId, startIso, endIso, refresh])
-
-  return { data, loading }
+) {
+  const { user } = useAuth()
+  const query = useQuery({
+    ...resourceAvailabilityOptions(apiBase, resourceId ?? '', rangeStart.toISOString(), rangeEnd.toISOString()),
+    enabled: Boolean(user && resourceId),
+  })
+  const clientError = query.error instanceof AvailabilityReadError && query.error.status < 500
+  return { data: user && !clientError ? query.data : undefined, isError: query.isError, refetch: query.refetch }
 }

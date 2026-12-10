@@ -14,8 +14,8 @@ const mockConfig = {
   admin: {
     custom: {
       reservationDetailFields: [{
-        label: 'Payment method',
         name: 'paymentMethod',
+        label: 'Payment method',
         options: [{ label: 'Paid online', value: 'online' }],
       }],
       reservationSlugs: { reservations: 'reservations' },

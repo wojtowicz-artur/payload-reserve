@@ -7,6 +7,7 @@ import {
   useModal,
   useTranslation,
 } from '@payloadcms/ui'
+import { useQueryClient } from '@tanstack/react-query'
 import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { PluginT } from '../../translations/index.js'
@@ -44,6 +45,8 @@ import {
   getHourInTimezone,
 } from '../../utilities/timezoneUtils.js'
 import { useTenantFilter } from '../../utilities/useTenantFilter.js'
+import { AvailabilityQueryProvider } from '../availability/AvailabilityQueryProvider.js'
+import { availabilityKey } from '../availability/queries.js'
 import { useIsMobile } from '../hooks/useIsMobile.js'
 import { useReservationMutations } from '../hooks/useReservationMutations.js'
 import { useReservationStatusMachine } from '../hooks/useReservationStatusMachine.js'
@@ -109,7 +112,13 @@ export type CalendarViewProps = {
   detailSlot?: React.ReactNode
 }
 
-export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, detailSlot }) => {
+export const CalendarView: React.FC<CalendarViewProps> = (props) => (
+  <AvailabilityQueryProvider>
+    <CalendarViewContent {...props} />
+  </AvailabilityQueryProvider>
+)
+
+function CalendarViewContent({ detailDisabled, detailSlot }: CalendarViewProps) {
   const { config } = useConfig()
   const { i18n, t: _t } = useTranslation()
   const t = _t as PluginT
@@ -123,6 +132,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
   const reservationSlug = slugs?.reservations ?? 'reservations'
   const apiUrl = `${config.serverURL ?? ''}${config.routes.api}/${reservationSlug}`
   const apiBase = `${config.serverURL ?? ''}${config.routes.api}`
+  const queryClient = useQueryClient()
+  const refreshAvailability = useCallback(async () => {
+    const filters = { queryKey: [...availabilityKey, apiBase] }
+    // An initial read started before the write can still be in flight.
+    await queryClient.cancelQueries(filters)
+    await queryClient.invalidateQueries(filters)
+  }, [apiBase, queryClient])
   const resourceSlug = slugs?.resources ?? 'resources'
   const reservationTenantParams = useTenantFilter(reservationSlug)
   const resourceTenantParams = useTenantFilter(resourceSlug)
@@ -260,7 +276,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
   const [drawerDocId, setDrawerDocId] = useState<null | string>(null)
   const [initialData, setInitialData] = useState<Record<string, unknown> | undefined>(undefined)
   const [slotAction, setSlotAction] = useState<{ mode: 'choose' | 'list'; resource: string; startAt: string } | null>(null)
-  const [blockRevision, setBlockRevision] = useState(0)
   const [detailId, setDetailId] = useState<null | string>(null)
 
   // Resource filter state
@@ -414,13 +429,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
     [dayCount, reservationTimezone, startKey],
   )
 
-  // Availability data for the selected resource (null when no resource selected — grid unshaded)
-  const { data: availability } = useResourceAvailability(
+  // Availability for the selected resource. Lanes own their reads; pending has no grid.
+  const {
+    data: availability,
+    isError: availabilityError,
+    refetch: retryAvailability,
+  } = useResourceAvailability(
     apiBase,
-    selectedResourceId || undefined,
+    viewMode === 'lanes' || viewMode === 'pending' ? undefined : selectedResourceId,
     rangeStart,
     rangeEnd,
-    blockRevision,
   )
 
   const fetchReservations = useCallback(async () => {
@@ -536,10 +554,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
   const closeDetail = useCallback(() => setDetailId(null), [])
 
   const refreshDetail = useCallback(() => {
+    void refreshAvailability()
     void fetchReservations()
     void fetchPendingReservations()
     void fetchPendingCount()
-  }, [fetchPendingCount, fetchPendingReservations, fetchReservations])
+  }, [fetchPendingCount, fetchPendingReservations, fetchReservations, refreshAvailability])
 
   const detailContextValue = useMemo(
     () => ({ close: closeDetail, doc: detailDoc, refresh: refreshDetail }),
@@ -636,6 +655,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
         message: result.ok ? t('reservation:pendingConfirmSuccess') : result.message,
       })
       if (result.ok) {
+        void refreshAvailability()
         setSelectedIds((prev) => {
           const next = new Set(prev)
           next.delete(id)
@@ -645,7 +665,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
         void fetchPendingCount()
       }
     },
-    [transitionReservation, fetchPendingReservations, fetchPendingCount, t, confirmStatus],
+    [transitionReservation, fetchPendingReservations, fetchPendingCount, refreshAvailability, t, confirmStatus],
   )
 
   // Uses cancelStatus derived from config transitions
@@ -665,6 +685,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
         message: result.ok ? t('reservation:pendingCancelSuccess') : result.message,
       })
       if (result.ok) {
+        void refreshAvailability()
         setSelectedIds((prev) => {
           const next = new Set(prev)
           next.delete(id)
@@ -674,7 +695,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
         void fetchPendingCount()
       }
     },
-    [cancelReservation, fetchPendingReservations, fetchPendingCount, t, cancelStatus],
+    [cancelReservation, fetchPendingReservations, fetchPendingCount, refreshAvailability, t, cancelStatus],
   )
 
   const confirmSelected = useCallback(async () => {
@@ -701,6 +722,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
       (r) => r.status === 'fulfilled' && r.value,
     ).length
     const failed = ids.length - succeeded
+    if (succeeded > 0) {
+      void refreshAvailability()
+    }
 
     if (failed === 0) {
       setActionFeedback({
@@ -724,6 +748,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
     transitionReservation,
     fetchPendingReservations,
     fetchPendingCount,
+    refreshAvailability,
     t,
     confirmStatus,
   ])
@@ -1796,12 +1821,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
   }, [currentDate, locale, reservationTimezone, viewMode, weekStartsOn])
 
   const handleDrawerSave = useCallback(() => {
+    void refreshAvailability()
     void fetchReservations()
     void fetchPendingCount()
     if (viewMode === 'pending') {
       void fetchPendingReservations()
     }
-  }, [fetchReservations, fetchPendingCount, fetchPendingReservations, viewMode])
+  }, [fetchReservations, fetchPendingCount, fetchPendingReservations, refreshAvailability, viewMode])
 
   return (
     <div className={styles.wrapper} data-layout={isMobile ? 'mobile' : 'desktop'}>
@@ -1912,7 +1938,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
                   apiBase={apiBase}
                   day={currentDate}
                   endHour={endHour}
-                  key={blockRevision}
                   onBook={handleLaneBook}
                   resources={
                     selectedResourceId
@@ -1925,6 +1950,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
               )
             })()}
         </>
+      )}
+      {availabilityError && (
+        <p className={styles.hint} role="status">
+          {t('reservation:availabilityLoadError')}{' '}
+          <button onClick={() => void retryAvailability()} type="button">
+            {t('reservation:availabilityRetry')}
+          </button>
+        </p>
       )}
       {viewMode === 'pending' && renderPendingView()}
       {/* Gated on `detailId`, not `detailDoc`: `doc` can legitimately go null while
@@ -1974,7 +2007,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ detailDisabled, deta
             setSlotAction(null)
             requestNewReservation(slotAction.startAt, slotAction.resource)
           }}
-          onSaved={() => setBlockRevision((revision) => revision + 1)}
+          onSaved={() => void refreshAvailability()}
           resources={resources}
           timeZone={reservationTimezone}
         />

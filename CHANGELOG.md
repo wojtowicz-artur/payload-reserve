@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [5.0.0-next.1.relax.7]
+
+- Cache admin calendar availability and reservation-form slots with TanStack Query, without requiring a host application provider. The day grid and resource lanes share the same full-day result; fast navigation cancels obsolete reads.
+- Treat cached availability as fresh for 15 seconds and invalidate it after successful reservation actions and time-block changes in the calendar. Do not share cached reads across tenants or staff accounts.
+- Show a retry action when an availability read fails instead of treating a failed response as an empty result. The booking APIs and server-side conflict validation are unchanged.
+
 ## [5.0.0-next.1] - 2026-11-25
 
 ### Added

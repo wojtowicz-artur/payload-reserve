@@ -7,10 +7,10 @@ import type { SlotState } from '../../utilities/computeSlotStates.js'
 import type { ResourceOption } from '../shared/types.js'
 
 import { safeLocale } from '../../utilities/adminLocale.js'
-import { gridInstant } from '../../utilities/calendarGrid.js'
+import { gridInstant, instantAtHour } from '../../utilities/calendarGrid.js'
 import { classMap } from '../../utilities/classMap.js'
 import { computeSlotStates } from '../../utilities/computeSlotStates.js'
-import { getDayKeyInTimezone } from '../../utilities/timezoneUtils.js'
+import { addDaysToDayKey, getDayKeyInTimezone } from '../../utilities/timezoneUtils.js'
 import './CalendarView.css'
 import { useResourceAvailability } from './useResourceAvailability.js'
 
@@ -50,7 +50,13 @@ function Lane({
   const dayEnd = gridInstant(isoDay, endHour, timeZone)
 
   const resourceKey = String(resource.id)
-  const { data } = useResourceAvailability(apiBase, resourceKey, dayStart, dayEnd)
+  // Share the full-day read with the day grid; only rendering uses the visible hour window.
+  const { data, isError, refetch } = useResourceAvailability(
+    apiBase,
+    resourceKey,
+    instantAtHour(isoDay, 0, timeZone),
+    instantAtHour(addDaysToDayKey(isoDay, 1), 0, timeZone),
+  )
   const dayAvail = data?.days.find((d) => d.date === isoDay)
 
   const slots = dayAvail
@@ -70,7 +76,17 @@ function Lane({
 
   return (
     <div className={styles.lane}>
-      <div className={styles.laneLabel}>{resource.name}</div>
+      <div className={styles.laneLabel}>
+        {resource.name}
+        {isError && (
+          <p role="status">
+            {t('reservation:availabilityLoadError')}{' '}
+            <button onClick={() => void refetch()} type="button">
+              {t('reservation:availabilityRetry')}
+            </button>
+          </p>
+        )}
+      </div>
       <div
         className={styles.laneTrack}
         style={{ '--lane-track-min': `${(endHour - startHour) * 48}px` } as React.CSSProperties}

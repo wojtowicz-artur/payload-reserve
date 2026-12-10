@@ -153,6 +153,8 @@
   "errorGuestContactRequired": "تتطلب حجوزات الضيوف بريداً إلكترونياً أو رقم هاتف.",
   "errorGuestNotAllowed": "حجوزات الضيوف غير مسموح بها لهذه الخدمة.",
   "pickPrompt": "اختر خدمة وموظفاً لعرض الأوقات المتاحة.",
+  "availabilityLoadError": "تعذّر تحميل التوافر.",
+  "availabilityRetry": "إعادة المحاولة",
   "pickLoading": "جارٍ تحميل الأوقات المتاحة…",
   "pickNone": "لا توجد أوقات متاحة لهذا اليوم.",
   "laneNoResources": "لا توجد موارد نشطة لعرضها.",

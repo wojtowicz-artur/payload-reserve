@@ -153,6 +153,8 @@
   "errorGuestContactRequired": "Rezerwacje gościnne wymagają adresu e-mail lub numeru telefonu.",
   "errorGuestNotAllowed": "Rezerwacje gościnne nie są dozwolone dla tej usługi.",
   "pickPrompt": "Wybierz usługę i pracownika, aby zobaczyć dostępne terminy.",
+  "availabilityLoadError": "Nie udało się wczytać dostępności.",
+  "availabilityRetry": "Spróbuj ponownie",
   "pickLoading": "Ładowanie dostępnych terminów…",
   "pickNone": "Brak dostępnych terminów na ten dzień.",
   "laneNoResources": "Brak aktywnych zasobów do wyświetlenia.",

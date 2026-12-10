@@ -153,6 +153,8 @@
   "errorGuestContactRequired": "Guest bookings require an email or phone number.",
   "errorGuestNotAllowed": "Guest bookings are not allowed for this service.",
   "pickPrompt": "Select a service and staff to see available times.",
+  "availabilityLoadError": "Could not load availability.",
+  "availabilityRetry": "Retry",
   "pickLoading": "Loading available times…",
   "pickNone": "No available times for this day.",
   "laneNoResources": "No active resources to show.",
