@@ -1,4 +1,4 @@
-import * as DateTime from 'effect/DateTime'
+import { Temporal } from 'temporal-polyfill'
 
 import type { DayOfWeek } from '../types.js'
 
@@ -25,30 +25,28 @@ const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/
  */
 export function dateFieldToDayKey(value: Date | string): string {
   if (typeof value === 'string' && DAY_KEY_RE.test(value)) {return value}
-  try {
-    return DateTime.formatIsoDateUtc(DateTime.makeUnsafe(value))
-  } catch {
-    return ''
-  }
+  const date = value instanceof Date ? value : new Date(value)
+  return Number.isNaN(date.getTime()) ? '' : getDayKeyInTimezone(date, 'UTC')
 }
 
 /**
  * Wall-clock hour (0-23) of an instant as seen in the given timezone.
  */
 export function getHourInTimezone(date: Date, timeZone: string): number {
-  return DateTime.getPart(DateTime.setZoneNamedUnsafe(DateTime.makeUnsafe(date), timeZone), 'hour')
+  return Temporal.Instant.fromEpochMilliseconds(date.getTime()).toZonedDateTimeISO(timeZone).hour
 }
 
 /**
  * True when the string is a real calendar date in YYYY-MM-DD form
- * (round-trip check rejects shape-valid impossibilities like 2026-02-30).
+ * (rejects shape-valid impossibilities like 2026-02-30).
  */
 export function isValidDayKey(dayKey: string): boolean {
   if (!DAY_KEY_RE.test(dayKey)) {
     return false
   }
   try {
-    return DateTime.formatIsoDateUtc(DateTime.makeUnsafe(dayKey)) === dayKey
+    Temporal.PlainDate.from(dayKey)
+    return true
   } catch {
     return false
   }
@@ -63,7 +61,7 @@ export function isValidTimezone(timeZone: null | string | undefined): timeZone i
     return false
   }
   try {
-    DateTime.zoneMakeNamedUnsafe(timeZone)
+    new Intl.DateTimeFormat('en-US', { timeZone })
     return true
   } catch {
     return false
@@ -83,10 +81,12 @@ export function validateTimezone(timeZone: string): void {
 
 /**
  * Calendar day key (YYYY-MM-DD) of an instant as seen in the given timezone.
- * en-CA locale formats dates as YYYY-MM-DD natively.
  */
 export function getDayKeyInTimezone(date: Date, timeZone: string): string {
-  return DateTime.formatIsoDate(DateTime.setZoneNamedUnsafe(DateTime.makeUnsafe(date), timeZone))
+  return Temporal.Instant.fromEpochMilliseconds(date.getTime())
+    .toZonedDateTimeISO(timeZone)
+    .toPlainDate()
+    .toString()
 }
 
 /**
@@ -96,7 +96,7 @@ export function getDayOfWeekFromDayKey(dayKey: string): DayOfWeek {
   if (!DAY_KEY_RE.test(dayKey)) {
     throw new Error(`Invalid day key "${dayKey}" — expected YYYY-MM-DD`)
   }
-  return DAY_BY_UTC_INDEX[DateTime.getPartUtc(DateTime.makeUnsafe(dayKey), 'weekDay')]
+  return DAY_BY_UTC_INDEX[Temporal.PlainDate.from(dayKey).dayOfWeek % 7]
 }
 
 /**
@@ -110,7 +110,7 @@ export function combineDayKeyAndTime(
   dayKey: string,
   time: string,
   timeZone: string,
-  disambiguation?: DateTime.Disambiguation,
+  disambiguation?: Temporal.DisambiguationOptions['disambiguation'],
 ): Date {
   if (!DAY_KEY_RE.test(dayKey)) {
     throw new Error(`Invalid day key "${dayKey}" — expected YYYY-MM-DD`)
@@ -121,23 +121,21 @@ export function combineDayKeyAndTime(
   if (!isValidDayKey(dayKey)) {
     throw new Error(`Invalid calendar date "${dayKey}"`)
   }
-  const local = DateTime.makeUnsafe(`${dayKey}T${time}:00Z`)
-  const zone = DateTime.zoneMakeNamedUnsafe(timeZone)
-  if (!disambiguation) {
-    // Preserve Reserve's existing two-pass choice for callers without a policy
-    // (notably midnight gaps and calendar grid folds). Opening/closing and block
-    // editing pass their own explicit policy instead.
-    const guess = DateTime.toEpochMillis(local)
-    const offset = (epoch: number) => DateTime.zonedOffset(DateTime.setZone(DateTime.makeUnsafe(epoch), zone))
-    const legacy = guess - offset(guess - offset(guess))
-    const earlier = DateTime.makeZonedUnsafe(local, { adjustForTimeZone: true, disambiguation: 'earlier', timeZone: zone })
-    disambiguation = DateTime.toEpochMillis(earlier) === legacy ? 'earlier' : 'later'
+  const local = Temporal.PlainDateTime.from(`${dayKey}T${time}`)
+  if (disambiguation) {
+    return new Date(local.toZonedDateTime(timeZone, { disambiguation }).epochMilliseconds)
   }
-  return DateTime.toDateUtc(DateTime.makeZonedUnsafe(local, {
-    adjustForTimeZone: true,
-    disambiguation,
-    timeZone: zone,
-  }))
+
+  // Retain the calendar grid's two-pass choice for gaps and folds when no
+  // explicit policy is supplied by the caller.
+  const guess = local.toZonedDateTime('UTC').epochMilliseconds
+  const offset = (epoch: number) =>
+    Temporal.Instant.fromEpochMilliseconds(epoch).toZonedDateTimeISO(timeZone).offsetNanoseconds / 1_000_000
+  const legacy = guess - offset(guess - offset(guess))
+  const earlier = local.toZonedDateTime(timeZone, { disambiguation: 'earlier' }).epochMilliseconds
+  return new Date(earlier === legacy
+    ? earlier
+    : local.toZonedDateTime(timeZone, { disambiguation: 'later' }).epochMilliseconds)
 }
 
 /**
@@ -156,5 +154,5 @@ export function addDaysToDayKey(dayKey: string, days: number): string {
   if (!DAY_KEY_RE.test(dayKey)) {
     throw new Error(`Invalid day key "${dayKey}" — expected YYYY-MM-DD`)
   }
-  return DateTime.formatIsoDateUtc(DateTime.add(DateTime.makeUnsafe(dayKey), { days }))
+  return Temporal.PlainDate.from(dayKey).add({ days }).toString()
 }

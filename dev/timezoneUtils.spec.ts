@@ -175,7 +175,7 @@ describe('pathological zones and input validation (review regression tests)', ()
     expect(() => addDaysToDayKey('garbage', 1)).toThrow(/Invalid day key/)
   })
 
-  it('formatter caching returns consistent results across repeated calls', () => {
+  it('returns consistent day keys across repeated calls', () => {
     const a = getDayKeyInTimezone(new Date('2026-06-10T23:30:00.000Z'), 'Pacific/Kiritimati')
     const b = getDayKeyInTimezone(new Date('2026-06-10T23:30:00.000Z'), 'Pacific/Kiritimati')
     expect(a).toBe(b)
