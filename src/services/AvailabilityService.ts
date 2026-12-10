@@ -53,13 +53,15 @@ export function computeEndTime(params: {
   return { durationMinutes: serviceDuration, endTime }
 }
 
-export function activeBookingStatusWhere(blockingStatuses: string[], excludeStartedStatus?: string): Where {
+export function activeBookingStatusWhere(
+  blockingStatuses: string[], excludeStartedStatus?: string, decisionTime = new Date(),
+): Where {
   const statuses = { status: { in: blockingStatuses } }
   if (!excludeStartedStatus) {return statuses}
   return {
     and: [statuses, { or: [
       { status: { not_equals: excludeStartedStatus } },
-      { startTime: { greater_than: new Date().toISOString() } },
+      { startTime: { greater_than: decisionTime.toISOString() } },
     ] }],
   }
 }
@@ -109,18 +111,29 @@ export function buildCoarseOverlapQuery(params: {
   excludeStartedStatus?: string
   resourceId: number | string
 }): Where {
-  const { blockingStatuses, candidateEnd, candidateStart, excludeReservationId, excludeStartedStatus, resourceId } =
-    params
+  const { resourceId, ...query } = params
+  return coarseOccupancyWhere(query, {
+    or: [{ resource: { equals: resourceId } }, { 'items.resource': { equals: resourceId } }],
+  })
+}
+
+export function coarseOccupancyWhere(params: {
+  blockingStatuses: string[]
+  candidateEnd: Date
+  candidateStart: Date
+  decisionTime?: Date
+  excludeReservationId?: number | string
+  excludeStartedStatus?: string
+}, resourceWhere: Where): Where {
+  const { blockingStatuses, candidateEnd, candidateStart, decisionTime, excludeReservationId, excludeStartedStatus } = params
   const windowStart = new Date(candidateStart.getTime() - COARSE_MARGIN_MS)
   const windowEnd = new Date(candidateEnd.getTime() + COARSE_MARGIN_MS)
 
   const conditions: Where[] = [
-    activeBookingStatusWhere(blockingStatuses, excludeStartedStatus),
+    activeBookingStatusWhere(blockingStatuses, excludeStartedStatus, decisionTime),
     { startTime: { less_than: windowEnd.toISOString() } },
     { endTime: { greater_than: windowStart.toISOString() } },
-    {
-      or: [{ resource: { equals: resourceId } }, { 'items.resource': { equals: resourceId } }],
-    },
+    resourceWhere,
   ]
 
   if (excludeReservationId !== undefined) {
@@ -151,20 +164,30 @@ export async function itemsToOccupancies(params: {
       continue
     }
     const { after, before } = await bufferFor(item.service)
-    const { effectiveEnd, effectiveStart } = computeBlockedWindow(
-      new Date(item.startTime),
-      new Date(item.endTime),
-      before,
-      after,
-    )
-    occupancies.push({
-      blockedEnd: effectiveEnd,
-      blockedStart: effectiveStart,
-      units: capacityMode === 'per-guest' ? item.guestCount : 1,
-    })
+    occupancies.push(bufferedOccupancy(item, { after, before }, capacityMode))
   }
 
   return occupancies
+}
+
+/** Shared by reservation items and slot holds. */
+export function bufferedOccupancy(
+  item: Pick<ResolvedItem, 'endTime' | 'guestCount' | 'startTime'>,
+  buffers: { after: number; before: number },
+  capacityMode: CapacityMode,
+): Occupancy {
+  const { effectiveEnd, effectiveStart } = computeBlockedWindow(
+    new Date(item.startTime), new Date(item.endTime), buffers.before, buffers.after,
+  )
+  return {
+    blockedEnd: effectiveEnd,
+    blockedStart: effectiveStart,
+    units: unitsFor(capacityMode, item.guestCount),
+  }
+}
+
+function unitsFor(capacityMode: CapacityMode, guestCount: number): number {
+  return capacityMode === 'per-guest' ? guestCount : 1
 }
 
 /**
@@ -277,7 +300,7 @@ export async function checkAvailability(params: {
   // that overlaps it: two back-to-back bookings never hold two units at once.
   const currentUnits = peakUnits(occupancies, candidateStart, candidateEnd)
 
-  const candidateUnits = capacityMode === 'per-guest' ? guestCount : 1
+  const candidateUnits = unitsFor(capacityMode, guestCount)
   const available = currentUnits + candidateUnits <= quantity
 
   trace.dbg('check_result', {
@@ -306,7 +329,7 @@ export async function checkAvailability(params: {
  * windows are half-open, so one ending exactly when another starts frees its
  * units first.
  */
-export function peakUnits(occupancies: Occupancy[], start: Date, end: Date): number {
+export function peakUnits(occupancies: readonly Occupancy[], start: Date, end: Date): number {
   const events: Array<[number, number]> = []
   for (const occ of occupancies) {
     if (!doRangesOverlap(start, end, occ.blockedStart, occ.blockedEnd)) {
@@ -330,7 +353,7 @@ export function peakUnits(occupancies: Occupancy[], start: Date, end: Date): num
 }
 
 type ServiceBuffers = Map<string, { after: number; before: number }>
-type ResourceSnapshot = { active?: boolean; capacityMode?: CapacityMode; quantity?: number }
+export type ResourceSnapshot = { active?: boolean; capacityMode?: CapacityMode; quantity?: number }
 
 /** Everything occupying a resource near a window, fetched once. */
 export type LoadedOccupancy = {
@@ -678,10 +701,10 @@ type GetAvailableSlotsParams = {
   timeZone?: string
 }
 
-type Slot = { end: Date; start: Date }
-type AvailableSlots = { reason?: EmptyReason; slots: Slot[] }
+export type Slot = { end: Date; start: Date }
+export type AvailableSlots = { reason?: EmptyReason; slots: Slot[] }
 type ResourceId = number | string
-type SlotService = {
+export type SlotService = {
   active?: boolean
   bufferTimeAfter?: number
   bufferTimeBefore?: number
@@ -706,18 +729,9 @@ type GetAvailableSlotsForDaysParams = {
   'date' | 'resourceId' | 'resourceIds' | 'startTime'
 >
 
-/**
- * Evaluate one service over several dates and alternative resource groups in a
- * single read. Days and group results follow the caller's order. Nothing is
- * cached across invocations or shared with reservation writes.
- */
-export async function getAvailableSlotsForDays({
-  dates,
-  resourceGroups,
-  ...params
-}: GetAvailableSlotsForDaysParams): Promise<Array<{ date: string; groups: AvailableSlots[] }>> {
+export function availabilityDateRange(dates: readonly string[]): Slot | undefined {
   if (!dates.length) {
-    return []
+    return undefined
   }
   if (dates.some((date) => !isValidDayKey(date))) {
     throw new RangeError('Expected business dates in YYYY-MM-DD format')
@@ -731,13 +745,27 @@ export async function getAvailableSlotsForDays({
     throw new RangeError('Slot dates must span at most 90 calendar days')
   }
 
+  // Pad UTC bounds to cover all local schedule times regardless of offset.
+  return { end: new Date(lastDay + 2 * dayMs), start: new Date(firstDay - dayMs) }
+}
+
+/**
+ * Evaluate one service over several dates and alternative resource groups in a
+ * single read. Days and group results follow the caller's order. Nothing is
+ * cached across invocations or shared with reservation writes.
+ */
+export async function getAvailableSlotsForDays({
+  dates,
+  resourceGroups,
+  ...params
+}: GetAvailableSlotsForDaysParams): Promise<Array<{ date: string; groups: AvailableSlots[] }>> {
+  const range = availabilityDateRange(dates)
+  if (!range) {
+    return []
+  }
   const cache: AvailabilityCache = {
     occupancies: new Map(),
-    // Pad the UTC bounds to cover all local schedule times regardless of offset.
-    range: {
-      end: new Date(lastDay + 2 * dayMs),
-      start: new Date(firstDay - dayMs),
-    },
+    range,
     resources: new Map(),
     schedules: new Map(),
     serviceBuffers: new Map(),
@@ -884,87 +912,17 @@ async function calculateAvailableSlots(
       rowsFound: schedules.length,
       scheduleWhere,
     })
-    if (!schedules || schedules.length === 0) {
-      trace.dbg('skip', { reason: 'no_active_schedules', resourceId: rid, rowsFound: 0 })
-      continue
-    }
-    // A11: an exception on ANY of the resource's schedules makes the whole
-    // resource unavailable that day — not just the schedule it's recorded on.
-    let matched: { exception: unknown; scheduleId: unknown } | undefined
-    for (const s of schedules) {
-      const exs = (s.exceptions as Array<{ date: string; endDate?: string }> | undefined) ?? []
-      if (isExceptionDate(date, exs, tz)) {
-        matched = { exception: exs.find((e) => isExceptionDate(date, [e], tz)), scheduleId: s.id }
-        break
-      }
-    }
-    if (matched) {
-      trace.dbg('skip', {
-        matchedException: matched.exception,
-        reason: 'date_excepted',
-        resourceId: rid,
-        scheduleId: matched.scheduleId,
-      })
-      scheduleBearingWindowLists.push([])
-      continue
-    }
-    const windows: Array<{ end: Date; start: Date }> = []
-    for (const schedule of schedules) {
-      windows.push(
-        ...resolveScheduleForDate(
-          schedule as unknown as Parameters<typeof resolveScheduleForDate>[0],
-          date,
-          tz,
-        ),
-      )
-    }
-    trace.dbg('windows', {
-      resourceId: rid,
-      windowCount: windows.length,
-      windows: windows.map((w) => ({ end: w.end.toISOString(), start: w.start.toISOString() })),
-      windowsEmpty: windows.length === 0,
-    })
-    scheduleBearingWindowLists.push(windows)
+    const windows = resourceWindowsForDay(schedules, date, tz, trace, rid)
+    if (windows) {scheduleBearingWindowLists.push(windows)}
   }
 
-  // No resource constrains time → no basis for generating slots
-  if (scheduleBearingWindowLists.length === 0) {
-    trace.dbg('empty', { reason: 'no_windows' })
-    return { reason: 'no_windows', slots: [] }
+  const timeRanges = groupTimeRanges(scheduleBearingWindowLists, trace)
+  if (typeof timeRanges === 'string') {
+    return { reason: timeRanges, slots: [] }
   }
 
-  // 3. Intersect all schedule-bearing window lists
-  let timeRanges = scheduleBearingWindowLists[0]
-  for (let i = 1; i < scheduleBearingWindowLists.length; i++) {
-    timeRanges = intersectIntervals(timeRanges, scheduleBearingWindowLists[i])
-  }
-  if (timeRanges.length === 0) {
-    trace.dbg('empty', {
-      perResourceWindows: scheduleBearingWindowLists.map((list) =>
-        list.map((w) => ({ end: w.end.toISOString(), start: w.start.toISOString() })),
-      ),
-      reason: 'empty_intersection',
-    })
-    return { reason: 'empty_intersection', slots: [] }
-  }
-
-  // 4. Candidate slot sizing
-  // NOTE: epoch-trick sizing is only meaningful for fixed/flexible durations.
-  // full-day services return early via the range-as-slot branch below and never
-  // consume slotDuration — keep it that way if reordering this function.
-  const { endTime: slotEndOffset } = computeEndTime({
-    durationType,
-    serviceDuration: duration,
-    startTime: new Date(0),
-    timeZone: tz,
-  })
-  const slotDuration = Math.round(slotEndOffset.getTime() / 60_000)
-  const effectiveDuration = durationType === 'fixed' ? duration : slotDuration
-  trace.dbg('sizing', {
-    effectiveDuration,
-    slotDuration,
-    stepSize: Math.min(effectiveDuration, 15),
-  })
+  const effectiveDuration = getSlotDuration(durationType, duration, tz)
+  trace.dbg('sizing', { effectiveDuration, stepSize: Math.min(effectiveDuration, 15) })
 
   // For a selected appointment read only the buffered candidate window.
   // Full-day slots use their schedule's end, which can differ between ranges.
@@ -1055,75 +1013,210 @@ async function calculateAvailableSlots(
     return true
   }
 
-  const availableSlots: Array<{ end: Date; start: Date }> = []
-
-  // Full-day: offer each range as a single slot if all resources are free
-  if (durationType === 'full-day') {
-    let candidatesGenerated = 0
-    for (const range of timeRanges) {
-      if (startTime && range.start.getTime() !== startTime.getTime()) {
-        continue
-      }
-      candidatesGenerated++
-      if (await allAvailable(range.start, range.end, 0, 0)) {
-        availableSlots.push({ end: range.end, start: range.start })
-      }
-    }
-    trace.dbg('result', {
-      candidatesAvailable: availableSlots.length,
-      candidatesGenerated,
-      durationType: 'full-day',
-      returnedCount: availableSlots.length,
-    })
-    return {
-      ...(availableSlots.length === 0 ? { reason: 'all_slots_taken' as const } : {}),
-      slots: availableSlots,
+  const slots: Slot[] = []
+  let candidatesGenerated = 0
+  for (const candidate of slotCandidates(timeRanges, effectiveDuration, durationType, startTime)) {
+    candidatesGenerated++
+    if (await allAvailable(candidate.start, candidate.end, candidate.before ?? bufferBefore, candidate.after ?? bufferAfter)) {
+      slots.push({ end: candidate.end, start: candidate.start })
     }
   }
+  return slotResult(slots, candidatesGenerated, durationType, trace)
+}
 
-  const stepSize = Math.min(effectiveDuration, 15)
-  let candidatesGenerated = 0
+/** Undefined = capacity-only; [] = a schedule constrains this resource to no time. */
+function resourceWindowsForDay(
+  schedules: readonly Record<string, unknown>[], date: Date | string, tz: string,
+  trace = NOOP_RESERVE_DEBUG, rid?: ResourceId,
+): Slot[] | undefined {
+  if (schedules.length === 0) {
+    trace.dbg('skip', { reason: 'no_active_schedules', resourceId: rid, rowsFound: 0 })
+    return undefined
+  }
+  // A11: an exception on ANY of the resource's schedules makes the whole
+  // resource unavailable that day — not just the schedule it's recorded on.
+  let matched: { exception: unknown; scheduleId: unknown } | undefined
+  for (const s of schedules) {
+    const exs = (s.exceptions as Array<{ date: string; endDate?: string }> | undefined) ?? []
+    if (isExceptionDate(date, exs, tz)) {
+      matched = { exception: exs.find((e) => isExceptionDate(date, [e], tz)), scheduleId: s.id }
+      break
+    }
+  }
+  if (matched) {
+    trace.dbg('skip', {
+      matchedException: matched.exception,
+      reason: 'date_excepted',
+      resourceId: rid,
+      scheduleId: matched.scheduleId,
+    })
+    return []
+  }
+  const windows: Array<{ end: Date; start: Date }> = []
+  for (const schedule of schedules) {
+    windows.push(
+      ...resolveScheduleForDate(
+        schedule as unknown as Parameters<typeof resolveScheduleForDate>[0],
+        date,
+        tz,
+      ),
+    )
+  }
+  trace.dbg('windows', {
+    resourceId: rid,
+    windowCount: windows.length,
+    windows: windows.map((w) => ({ end: w.end.toISOString(), start: w.start.toISOString() })),
+    windowsEmpty: windows.length === 0,
+  })
+  return windows
+}
 
-  for (const range of timeRanges) {
+function groupTimeRanges(scheduleBearingWindowLists: Slot[][], trace = NOOP_RESERVE_DEBUG): EmptyReason | Slot[] {
+  // No resource constrains time → no basis for generating slots
+  if (scheduleBearingWindowLists.length === 0) {
+    trace.dbg('empty', { reason: 'no_windows' })
+    return 'no_windows'
+  }
+
+  // 3. Intersect all schedule-bearing window lists
+  let timeRanges = scheduleBearingWindowLists[0]
+  for (let i = 1; i < scheduleBearingWindowLists.length; i++) {
+    timeRanges = intersectIntervals(timeRanges, scheduleBearingWindowLists[i])
+  }
+  if (timeRanges.length === 0) {
+    trace.dbg('empty', {
+      perResourceWindows: scheduleBearingWindowLists.map((list) =>
+        list.map((w) => ({ end: w.end.toISOString(), start: w.start.toISOString() })),
+      ),
+      reason: 'empty_intersection',
+    })
+    return 'empty_intersection'
+  }
+
+  return timeRanges
+}
+
+function getSlotDuration(durationType: DurationType, duration: number, tz: string): number {
+  // NOTE: epoch-trick sizing is only meaningful for fixed/flexible durations.
+  // full-day services return early via the range-as-slot branch below and never
+  // consume slotDuration — keep it that way if reordering this function.
+  const { endTime: slotEndOffset } = computeEndTime({
+    durationType,
+    serviceDuration: duration,
+    startTime: new Date(0),
+    timeZone: tz,
+  })
+  const slotDuration = Math.round(slotEndOffset.getTime() / 60_000)
+  return durationType === 'fixed' ? duration : slotDuration
+}
+
+function* slotCandidates(
+  ranges: readonly Slot[], duration: number, durationType: DurationType, startTime?: Date,
+): Generator<{ after?: number; before?: number } & Slot> {
+  if (durationType === 'full-day') {
+    for (const range of ranges) {
+      if (!startTime || range.start.getTime() === startTime.getTime()) {
+        yield { ...range, after: 0, before: 0 }
+      }
+    }
+    return
+  }
+
+  const step = Math.min(duration, 15) * 60_000
+  if (!(step > 0)) {return}
+  for (const range of ranges) {
     if (startTime) {
       const offset = startTime.getTime() - range.start.getTime()
-      if (offset < 0 || offset % (stepSize * 60_000) !== 0) {
-        continue
-      }
+      if (offset < 0 || offset % step !== 0) {continue}
     }
-    let candidateStart = startTime ?? new Date(range.start)
-
-    while (true) {
-      const candidateEnd = addMinutes(candidateStart, effectiveDuration)
-      if (candidateEnd > range.end) {
-        break
-      }
-
-      candidatesGenerated++
-      if (await allAvailable(candidateStart, candidateEnd, bufferBefore, bufferAfter)) {
-        availableSlots.push({ end: candidateEnd, start: new Date(candidateStart) })
-      }
-
-      if (startTime) {
-        break
-      }
-      candidateStart = addMinutes(candidateStart, stepSize)
+    for (let start = startTime ?? range.start; ; start = new Date(start.getTime() + step)) {
+      const end = addMinutes(start, duration)
+      if (end > range.end) {break}
+      yield { end, start: new Date(start) }
+      if (startTime) {break}
     }
   }
+}
 
+function slotResult(
+  slots: Slot[], candidatesGenerated: number, durationType: DurationType, trace = NOOP_RESERVE_DEBUG,
+): AvailableSlots {
   trace.dbg('result', {
-    candidatesAvailable: availableSlots.length,
+    candidatesAvailable: slots.length,
     candidatesGenerated,
-    returnedCount: availableSlots.length,
+    durationType,
+    returnedCount: slots.length,
   })
-  return {
-    ...(availableSlots.length === 0
-      ? {
-          reason: (candidatesGenerated === 0
-            ? 'window_too_short'
-            : 'all_slots_taken') as EmptyReason,
+  const reason = candidatesGenerated === 0 && durationType !== 'full-day' ? 'window_too_short' : 'all_slots_taken'
+  return slots.length ? { slots } : { reason, slots }
+}
+
+export type AvailabilitySnapshot = {
+  dates: readonly string[]
+  resources: ReadonlyMap<string, {
+    occupancies: readonly Occupancy[]
+    schedules: readonly Record<string, unknown>[]
+  } & ResourceSnapshot>
+  service: SlotService
+}
+
+/** Generate day/group results without Payload. Share schedule and capacity work
+ * for resources (e.g. a required room) that occur in more than one group. */
+export function calculateSlotsFromSnapshot(
+  { dates, resources, service }: AvailabilitySnapshot,
+  resourceGroups: readonly (readonly ResourceId[])[],
+  { guestCount = 1, timeZone = 'UTC' }: { guestCount?: number; timeZone?: string } = {},
+): Array<{ date: string; groups: AvailableSlots[] }> {
+  const durationType = service.durationType ?? 'fixed'
+  const duration = getSlotDuration(durationType, service.duration ?? 60, timeZone)
+  const empty = (reason: EmptyReason): AvailableSlots => ({ reason, slots: [] })
+  return dates.map((date) => {
+    const day = availabilityDateRange([date])!
+    const rangeStart = addMinutes(day.start, -(service.bufferTimeBefore ?? 0))
+    const rangeEnd = addMinutes(day.end, service.bufferTimeAfter ?? 0)
+    const perResource = new Map([...resources].map(([key, resource]) => {
+      const occupancies = resource.occupancies.filter(({ blockedEnd, blockedStart }) =>
+        blockedStart < rangeEnd && blockedEnd > rangeStart,
+      )
+      const windows = resourceWindowsForDay(resource.schedules, date, timeZone)
+      const capacityMode = resource.capacityMode ?? 'per-reservation'
+      // Cache within this calculation only. Groups can have different grids
+      // or full-day ends, so key by both candidate boundaries.
+      const checked = new Map<string, boolean>()
+      return [key, { ...resource, available: (start: Date, end: Date) => {
+        const candidate = `${start.getTime()}:${end.getTime()}`
+        let available = checked.get(candidate)
+        if (available === undefined) {
+          available = peakUnits(occupancies, start, end) + unitsFor(capacityMode, guestCount) <= (resource.quantity ?? 1)
+          checked.set(candidate, available)
         }
-      : {}),
-    slots: availableSlots,
-  }
+        return available
+      }, windows }] as const
+    }))
+    const groups = resourceGroups.map((ids) => {
+      if (!ids.length) {return empty('no_resource_ids')}
+      if (service.active === false) {return empty('service_inactive')}
+      const windows: Slot[][] = []
+      for (const id of ids) {
+        const resource = perResource.get(String(id))
+        if (!resource || resource.active === false) {return empty('resource_inactive')}
+        if (resource.windows) {windows.push(resource.windows)}
+      }
+      const ranges = groupTimeRanges(windows)
+      if (typeof ranges === 'string') {return empty(ranges)}
+      const slots: Slot[] = []
+      let generated = 0
+      for (const candidate of slotCandidates(ranges, duration, durationType)) {
+        generated++
+        const { effectiveEnd, effectiveStart } = computeBlockedWindow(
+          candidate.start, candidate.end, candidate.before ?? service.bufferTimeBefore ?? 0, candidate.after ?? service.bufferTimeAfter ?? 0,
+        )
+        if (ids.every((id) => perResource.get(String(id))!.available(effectiveStart, effectiveEnd))) {
+          slots.push({ end: candidate.end, start: candidate.start })
+        }
+      }
+      return slotResult(slots, generated, durationType)
+    })
+    return { date, groups }
+  })
 }

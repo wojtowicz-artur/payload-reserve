@@ -1,5 +1,6 @@
 export {
   buildOverlapQuery,
+  calculateSlotsFromSnapshot,
   checkAvailability,
   computeEndTime,
   getAvailableSlots,

@@ -5,8 +5,12 @@ export type {
 } from './components/shared/types.js'
 export { provisionStaffResource, roleMatches } from './hooks/users/provisionStaffResource.js'
 export { payloadReserve } from './plugin.js'
+export type { AvailabilitySnapshot } from './services/AvailabilityService.js'
+export { readAvailabilitySnapshot } from './services/AvailabilitySnapshotReader.js'
+export type { GetExternalBusyForResources, ReadAvailabilitySnapshotParams } from './services/AvailabilitySnapshotReader.js'
 export {
   buildOverlapQuery,
+  calculateSlotsFromSnapshot,
   checkAvailability,
   computeEndTime,
   getAvailableSlots,

@@ -1,6 +1,6 @@
 {
   "name": "payload-reserve",
-  "version": "5.0.0-next.1.relax.7",
+  "version": "5.0.0-next.1.relax.9",
   "description": "A Payload CMS plugin for reservation and booking management with conflict detection, status workflows, and calendar UI",
   "keywords": [
     "payload",
@@ -72,7 +72,7 @@
     "prepublishOnly": "pnpm build"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.108.7",
+    "@tanstack/react-query": "^5.108.4",
     "temporal-polyfill": "1.0.9"
   },
   "devDependencies": {

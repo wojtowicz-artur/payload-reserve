@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [5.0.0-next.1.relax.9]
+
+- Publish the Relax availability snapshot reader and slot calculator in the fork. A read-only snapshot batches schedules and occupancy across resources and dates; booking writes still use the authoritative checks in their transaction.
+- Include the reception calendar and reservation-form TanStack Query changes from `relax.7` in the same archive. No local source patch is needed to reproduce this build.
+
 ## [5.0.0-next.1.relax.7]
 
 - Cache admin calendar availability and reservation-form slots with TanStack Query, without requiring a host application provider. The day grid and resource lanes share the same full-day result; fast navigation cancels obsolete reads.
